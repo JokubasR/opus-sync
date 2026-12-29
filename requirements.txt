@@ -1,5 +1,5 @@
-spotipy>=2.25
+spotipy==2.26.1
 requests
 python-dotenv
-sentry-sdk
+sentry-sdk>=3,<4
 fuzzywuzzy[speedup]

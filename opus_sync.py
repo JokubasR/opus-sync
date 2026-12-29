@@ -2,6 +2,7 @@
 Runs once; schedule every 15 min with cron/systemd or loop container.
 Resilient to minor API changes in the LRT JSON endpoint.
 """
+import argparse
 import os
 import logging
 import sqlite3
@@ -15,6 +16,8 @@ from typing import List, Tuple, Dict, Any
 import requests
 import sentry_sdk
 import spotipy
+from spotipy.cache_handler import CacheFileHandler
+from spotipy.exceptions import SpotifyOauthError
 from spotipy.oauth2 import SpotifyOAuth
 from dotenv import load_dotenv
 
@@ -46,7 +49,7 @@ CROSS = "\u274C"   # ❌
 RIGHT = "\u27A4"   # ➡
 
 if os.getenv("SENTRY_DSN"):
-    sentry_sdk.init(dsn=os.getenv("SENTRY_DSN"))
+    sentry_sdk.init(dsn=os.getenv("SENTRY_DSN"), data_collection={"stack_frame_variables": False})
 
 CACHE_DIR = Path(os.getenv("CACHE_DIR", "/data"))
 CACHE_DB   = str(CACHE_DIR / CACHE_DB)
@@ -127,14 +130,18 @@ def cache_track_dnb_status(conn, uri: str, is_dnb: bool, track_data: Dict[str, A
     conn.commit()
 
 
-def is_dnb_track(sp: spotipy.Spotify, track: Dict[str, Any], conn) -> bool:
+def is_dnb_track(sp: spotipy.Spotify, track: Dict[str, Any], conn) -> bool | None:
     """
     Heuristically decide whether the given track is Drum‑and‑Bass.
     • Accept if any artist on the track has a genre matching DNB_GENRE_KEYWORDS.
     The expensive sp.artist() calls are cached in the database.
     """
+    unknown = False
     for artist in track["artists"]:
-        aid = artist["id"]
+        aid = artist.get("id")
+        if not aid:
+            unknown = True
+            continue
 
         # Check database cache first
         cached_genres = get_cached_artist_genres(conn, aid)
@@ -145,7 +152,10 @@ def is_dnb_track(sp: spotipy.Spotify, track: Dict[str, Any], conn) -> bool:
             continue
 
         # Not in cache, make API call
-        genres = sp.artist(aid)["genres"]
+        genres = sp.artist(aid).get("genres")
+        if genres is None:
+            unknown = True
+            continue
 
         # Cache the full genres list
         cache_artist_genres(conn, aid, genres)
@@ -154,7 +164,7 @@ def is_dnb_track(sp: spotipy.Spotify, track: Dict[str, Any], conn) -> bool:
         is_dnb = bool(set(g.lower() for g in genres) & DNB_GENRE_KEYWORDS)
         if is_dnb:
             return True
-    return False
+    return None if unknown else False
 
 def clear_track_dnb_status_cache(conn):
     """
@@ -175,57 +185,44 @@ def clear_track_dnb_status_cache(conn):
 # Helpers
 # ──────────────────────────────────────────────────────────────────────────────
 
+class _ScheduledOAuth(SpotifyOAuth):
+    """Keep automatic refresh, but never start an interactive login in systemd."""
+
+    def get_auth_response(self, open_browser=None):
+        # Spotipy normally prompts on stdin even when open_browser=False.
+        raise RuntimeError(f"Reauthorize Spotify with {SCOPE} and update {CACHE_PATH}.")
+
+    def refresh_access_token(self, refresh_token):
+        try:
+            return super().refresh_access_token(refresh_token)
+        except SpotifyOauthError as exc:
+            if exc.error == "invalid_grant":
+                raise RuntimeError(
+                    "Spotify rejected the refresh token (invalid_grant). "
+                    f"Reauthorize Spotify and update {CACHE_PATH}."
+                ) from None
+            raise
+
+
 def get_spotify() -> spotipy.Spotify:
-    """
-    Return an authenticated Spotipy client.
-
-    · If SPOTIPY_REFRESH_TOKEN is set      → refresh silently, no browser.
-    · Else                                 → run the usual OAuth code-flow once
-                                             (prints login URL, waits for ?code=…).
-    """
-    # 1.  Create a SpotifyOAuth helper (needed in both branches)
-    oauth = SpotifyOAuth(
-        client_id     = os.environ["SPOTIPY_CLIENT_ID"],
-        client_secret = os.environ["SPOTIPY_CLIENT_SECRET"],
-        redirect_uri  = os.environ["SPOTIPY_REDIRECT_URI"],
-        scope         = SCOPE,
-        cache_path    = CACHE_PATH,
-        open_browser  = False,
-        show_dialog   = False,
+    """Use the persistent token cache, including any refresh tokens Spotify rotates."""
+    cache = CacheFileHandler(cache_path=CACHE_PATH)
+    oauth = _ScheduledOAuth(
+        client_id=os.environ["SPOTIPY_CLIENT_ID"],
+        client_secret=os.environ["SPOTIPY_CLIENT_SECRET"],
+        redirect_uri=os.environ["SPOTIPY_REDIRECT_URI"],
+        scope=SCOPE,
+        cache_handler=cache,
+        open_browser=False,
+        requests_timeout=10,
     )
+    # Legacy installations may have only a refresh token in .env.
+    if not cache.get_cached_token() and os.getenv("SPOTIPY_REFRESH_TOKEN"):
+        oauth.refresh_access_token(os.environ["SPOTIPY_REFRESH_TOKEN"])
 
-    refresh_token = os.getenv("SPOTIPY_REFRESH_TOKEN")
-
-    if refresh_token:
-        # -- Headless path -----------------------------------------------------
-        token_info = oauth.refresh_access_token(refresh_token)
-        access_token = token_info["access_token"]
-        return spotipy.Spotify(auth=access_token, requests_timeout=10)
-
-    # -------------------------------------------------------------------------
-    # No refresh-token yet → run interactive code flow once.
-    # -------------------------------------------------------------------------
-    auth_url = oauth.get_authorize_url()
-    print("\n❖ Visit the following URL, authorise the app, then paste the full "
-          "redirected URL here:\n\n", auth_url, "\n")
-    redirected = input("↳ Redirected URL: ").strip()
-
-    try:
-        code = oauth.parse_response_code(redirected)
-        if not code:
-            raise ValueError("No `code` found in the URL you pasted.")
-        token_info = oauth.get_access_token(code, check_cache=False)
-    except Exception as exc:
-        print(f"Auth failed: {exc}", file=sys.stderr)
-        sys.exit(1)
-
-    # Show the user the refresh_token so they can put it in `.env`
-    print("\n✓ Success!  Copy this line into your .env file:\n")
-    print(f"SPOTIPY_REFRESH_TOKEN={token_info['refresh_token']}\n")
-
-    access_token = token_info["access_token"]
-    return spotipy.Spotify(auth=access_token, requests_timeout=10)
-
+    oauth.get_access_token(as_dict=False)  # Fail before fetching any songs.
+    # Avoid replaying playlist writes after an ambiguous timeout.
+    return spotipy.Spotify(auth_manager=oauth, requests_timeout=15, retries=0, status_retries=0)
 
 
 def cached_lookup(conn, key):
@@ -254,7 +251,7 @@ def cache_store(conn, key, uri):
     conn.commit()
 
 
-def search_track(sp, conn, artist: str, title: str, *, return_cache_flag=False):
+def search_track(sp, conn, artist: str, title: str, *, return_cache_flag=False, track_details=None):
     key = f"{artist.lower()} - {title.lower()}"
 
     # Check positive cache first
@@ -285,6 +282,8 @@ def search_track(sp, conn, artist: str, title: str, *, return_cache_flag=False):
     
     if items:
         uri = items[0]["uri"]
+        if track_details is not None and items[0].get("artists"):
+            track_details[uri] = items[0]
         cache_store(conn, key, uri)          # insert into SQLite
         return (uri, False) if return_cache_flag else uri
 
@@ -393,56 +392,50 @@ def clean_artist(a: str) -> str:
     return cleaned.strip()
 
 
-def playlist_snapshot(sp, playlist_id: str) -> List[Tuple[int, datetime, str]]:
+def playlist_snapshot(sp, playlist_id: str) -> List[Tuple[int, datetime | None, str]]:
     """Get current playlist snapshot with positions, timestamps, and URIs."""
     items, pos = [], 0
     page = sp.playlist_items(playlist_id, additional_types=["track"])
+    expected = page.get("total")
     while page:
         for it in page["items"]:
-            added_at = datetime.fromisoformat(
-                it["added_at"].replace("Z", "+00:00")
-            ).astimezone(VILNIUS_TZ)
-            items.append((pos, added_at, it["track"]["uri"]))
+            if "item" not in it and "track" not in it:
+                raise ValueError("Unexpected Spotify playlist format")
+            track = it.get("item") or it.get("track")
+            if track and (track.get("uri") or "").startswith("spotify:track:"):
+                added = it.get("added_at")
+                added_at = datetime.fromisoformat(added).astimezone(VILNIUS_TZ) if added else None
+                items.append((pos, added_at, track["uri"]))
             pos += 1
         page = sp.next(page)
+    if expected is not None and pos != expected:
+        raise ValueError("Spotify playlist changed during pagination. Retry the sync.")
     return items
 
 
-def remove_old(sp, snapshot, playlist_id: str, cutoff_hours: int = CUTOFF_HOURS, max_tracks: int = None):
-    """
-    Remove tracks from the playlist based on either:
-    - Tracks older than cutoff_hours (if max_tracks is None)
-    - Oldest tracks beyond max_tracks count (if max_tracks is specified)
-    """
-    # For DNB playlist: Don't remove anything if we have fewer than max_tracks
-    if max_tracks is not None and len(snapshot) <= max_tracks:
-        return 0
-        
-    removals = {}
-    
+def remove_old(sp, snapshot, playlist_id: str, cutoff_hours: int = CUTOFF_HOURS,
+               max_tracks: int | None = None, *, dry_run=False):
+    """Remove expired tracks or trim to the newest max_tracks, keeping undated entries."""
+    dated = [row for row in snapshot if row[1] is not None]
     if max_tracks is not None:
-        # Sort by timestamp (oldest first) and mark tracks beyond max_tracks for removal
-        sorted_snapshot = sorted(snapshot, key=lambda x: x[1])
-        tracks_to_remove = sorted_snapshot[:-max_tracks]  # Keep the newest max_tracks
-        
-        for idx, _, uri in tracks_to_remove:
-            removals.setdefault(uri, []).append(idx)
+        count = max(0, len(snapshot) - max_tracks)
+        expired = sorted(dated, key=lambda row: row[1])[:count]
     else:
-        # Original time-based removal logic
         cutoff = datetime.now(tz=VILNIUS_TZ) - timedelta(hours=cutoff_hours)
-        for idx, added_at, uri in snapshot:
-            if added_at < cutoff:
-                removals.setdefault(uri, []).append(idx)
-                
-    if not removals:
-        return 0
-        
-    payload = [{"uri": uri, "positions": pos} for uri, pos in removals.items()]
-    for chunk in (
-        payload[i : i + BATCH_SIZE] for i in range(0, len(payload), BATCH_SIZE)
-    ):
-        sp.playlist_remove_specific_occurrences_of_items(playlist_id, chunk)
-    return sum(len(p) for p in removals.values())
+        expired = [row for row in dated if row[1] < cutoff]
+
+    if dry_run:
+        return len(expired)
+
+    # Deleting from the end keeps all positions in later requests valid.
+    expired.sort(key=lambda row: row[0], reverse=True)
+    for start in range(0, len(expired), BATCH_SIZE):
+        removals = {}
+        for pos, _, uri in expired[start:start + BATCH_SIZE]:
+            removals.setdefault(uri, []).append(pos)
+        payload = [{"uri": uri, "positions": sorted(pos)} for uri, pos in removals.items()]
+        sp.playlist_remove_specific_occurrences_of_items(playlist_id, payload)
+    return len(expired)
 
 
 def add_new(sp, uris, playlist_id: str):
@@ -458,18 +451,31 @@ def log_song(action: str, artist: str, title: str, note: str = "", is_dnb: bool 
     """Uniform per-song debug line."""
     logging.info("%s %-35s – %-35s %-18s %s", action, artist[:35], title[:35], note, "DnB" if is_dnb else "--")
 
-def log_mutation(action: str, n: int, playlist_type: str = "main") -> None:
-    """Uniform playlist mutation line."""
-    if n:
-        what = "added" if action == "ADD" else "removed"
-        logging.info("%s %d track%s (%s playlist)", what.capitalize(), n, "" if n == 1 else "s", playlist_type)
+def sync_playlist(sp, playlist_id, uris, *, max_tracks=None, dry_run=False):
+    """Append missing songs before cleanup, so failed additions leave old songs intact."""
+    snapshot = playlist_snapshot(sp, playlist_id)
+    existing = {uri for _, _, uri in snapshot}
+    wanted = list(dict.fromkeys(uris))
+    if max_tracks is not None:
+        wanted = wanted[-max_tracks:]
+    missing = [uri for uri in wanted if uri not in existing]
+    added = len(missing) if dry_run else add_new(sp, missing, playlist_id)
+    if max_tracks is None:
+        # Keep songs still in the LRT window, including recent repeat plays.
+        keep = set(wanted)
+        snapshot = [row for row in snapshot if row[2] not in keep]
+    else:
+        # Appending at the end leaves the original positions intact.
+        max_tracks -= added
+    removed = remove_old(sp, snapshot, playlist_id, max_tracks=max_tracks, dry_run=dry_run)
+    return added, removed
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Main flow
 # ──────────────────────────────────────────────────────────────────────────────
 
-def main():
+def main(*, dry_run=False):
     sp = get_spotify()
     conn = ensure_cache()
 
@@ -481,10 +487,12 @@ def main():
     logging.info("Fetched %d recent records", len(records))
 
     new_uris, new_dnb_uris, misses = [], [], []
-    artist_cache = {}  # Cache for DNB detection
+    track_details = {}
 
     for _, artist, title in records:
-        uri, from_cache = search_track(sp, conn, artist, title, return_cache_flag=True)
+        uri, from_cache = search_track(
+            sp, conn, artist, title, return_cache_flag=True, track_details=track_details
+        )
 
         if uri:
             where = "CACHE" if from_cache else "SPOTIFY"
@@ -498,10 +506,11 @@ def main():
                 where += "+DNB_CACHE"
             else:
                 # Get track details for DNB detection
-                track = sp.track(uri)
+                track = track_details.pop(uri, None) or sp.track(uri)
                 is_dnb = is_dnb_track(sp, track, conn)
                 # Cache the DNB status and track data
-                cache_track_dnb_status(conn, uri, is_dnb, track)
+                if is_dnb is not None:
+                    cache_track_dnb_status(conn, uri, is_dnb, track)
 
             log_song(TICK, artist, title, f"found ({where})", is_dnb)
             new_uris.append(uri)
@@ -511,31 +520,18 @@ def main():
             log_song(CROSS, artist, title, "not found")
             misses.append(f"{artist} – {title}")
 
-    # Handle main playlist
-    snapshot_before = playlist_snapshot(sp, PLAYLIST_ID)
-    removed = remove_old(sp, snapshot_before, PLAYLIST_ID)
-    log_mutation("REM", removed, "main")
+    if not new_uris:
+        logging.warning("No matched LRT songs. Skipping playlist changes.")
+        return
 
-    snapshot = snapshot_before if removed == 0 else playlist_snapshot(sp, PLAYLIST_ID)
-    current_uris = {uri for _, _, uri in snapshot}
-
-    to_add = [u for u in new_uris if u not in current_uris]
-    added = add_new(sp, to_add, PLAYLIST_ID)
-    log_mutation("ADD", added, "main")
-
-    # Handle DNB playlist if configured
+    if dry_run:
+        logging.info("DRY RUN. The following counts are planned changes only.")
+    added, removed = sync_playlist(sp, PLAYLIST_ID, new_uris, dry_run=dry_run)
     dnb_added, dnb_removed = 0, 0
     if DNB_PLAYLIST_ID and new_dnb_uris:
-        dnb_snapshot_before = playlist_snapshot(sp, DNB_PLAYLIST_ID)
-        dnb_removed = remove_old(sp, dnb_snapshot_before, DNB_PLAYLIST_ID, max_tracks=DNB_MAX_TRACKS)
-        log_mutation("REM", dnb_removed, "DNB")
-
-        dnb_snapshot = dnb_snapshot_before if dnb_removed == 0 else playlist_snapshot(sp, DNB_PLAYLIST_ID)
-        dnb_current_uris = {uri for _, _, uri in dnb_snapshot}
-
-        dnb_to_add = [u for u in new_dnb_uris if u not in dnb_current_uris]
-        dnb_added = add_new(sp, dnb_to_add, DNB_PLAYLIST_ID)
-        log_mutation("ADD", dnb_added, "DNB")
+        dnb_added, dnb_removed = sync_playlist(
+            sp, DNB_PLAYLIST_ID, new_dnb_uris, max_tracks=DNB_MAX_TRACKS, dry_run=dry_run
+        )
 
     summary = (
         f"\n{RIGHT}  **SYNC SUMMARY**  {RIGHT}\n"
@@ -559,8 +555,10 @@ def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true", help="Update caches and preview playlist changes")
     try:
-        main()
+        main(dry_run=parser.parse_args().dry_run)
     except Exception:
         logging.exception("Fatal error")
         raise

@@ -41,7 +41,7 @@ class TestMain(unittest.TestCase):
         ]
 
         # Mock search_track to return URIs for the first two tracks and None for the third
-        def mock_search_side_effect(sp, conn, artist, title, return_cache_flag=False):
+        def mock_search_side_effect(sp, conn, artist, title, return_cache_flag=False, track_details=None):
             if artist == "Artist1":
                 return ("spotify:track:111", False) if return_cache_flag else "spotify:track:111"
             elif artist == "Artist2":
@@ -69,7 +69,7 @@ class TestMain(unittest.TestCase):
         main_snapshot = [(0, now - timedelta(hours=1), "spotify:track:old1")]
         dnb_snapshot = [(0, now - timedelta(hours=1), "spotify:track:old_dnb")]
 
-        mock_playlist_snapshot.side_effect = [main_snapshot, main_snapshot, dnb_snapshot, dnb_snapshot]
+        mock_playlist_snapshot.side_effect = [main_snapshot, dnb_snapshot]
 
         # Mock remove_old to return 1 for both playlists
         mock_remove_old.return_value = 1
@@ -100,7 +100,7 @@ class TestMain(unittest.TestCase):
         mock_cache_track_dnb_status.assert_called_once()
 
         # Should get playlist snapshots
-        self.assertEqual(mock_playlist_snapshot.call_count, 4)  # 2 for main, 2 for DNB
+        self.assertEqual(mock_playlist_snapshot.call_count, 2)  # one snapshot per playlist
 
         # Should remove old tracks from both playlists
         self.assertEqual(mock_remove_old.call_count, 2)
@@ -153,6 +153,8 @@ class TestMain(unittest.TestCase):
         mock_get_spotify.assert_called_once()
         mock_ensure_cache.assert_called_once()
         mock_fetch_opus.assert_called_once()
+
+        mock_playlist_snapshot.assert_not_called()
 
         # Should log that 0 records were fetched
         mock_logging.info.assert_any_call("Fetched %d recent records", 0)
