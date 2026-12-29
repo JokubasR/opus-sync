@@ -1,6 +1,7 @@
 """Plan changes without network calls, then apply them to a specific Spotify revision."""
 
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -141,9 +142,17 @@ def _entry(raw: dict, position: int) -> Entry | None:
     return Entry(position, added, uri)
 
 
-def read_snapshot(sp: PlaylistClient, playlist_id: str, *, cached: Snapshot | None = None) -> Snapshot:
+def read_snapshot(
+    sp: PlaylistClient,
+    playlist_id: str,
+    *,
+    cached: Snapshot | None = None,
+    expected_revision: str | None = None,
+) -> Snapshot:
     """Reuse only an exact revision. Count every row when checking page continuity."""
     revision = _revision(sp.playlist(playlist_id, fields="snapshot_id"))
+    if expected_revision is not None and revision != expected_revision:
+        raise RevisionChanged("Spotify has not returned the expected playlist revision")
     if cached and cached.playlist_id == playlist_id and cached.snapshot_id == revision:
         return cached
 
@@ -183,10 +192,20 @@ def read_snapshot(sp: PlaylistClient, playlist_id: str, *, cached: Snapshot | No
 
 
 def _verify(sp: PlaylistClient, pid: str, revision: str, expected: tuple[str, ...]) -> Snapshot:
-    after = read_snapshot(sp, pid)
-    if after.snapshot_id != revision or tuple(e.uri for e in after.entries) != expected:
-        raise PlaylistError("Spotify playlist verification failed. Replan from a fresh read.")
-    return after
+    # Spotify can acknowledge a write while reads still return the previous revision
+    # or its items. Retry only GETs. Never accept a different revision or track order.
+    for delay in (0, 2, 8, 20):
+        if delay:
+            time.sleep(delay)
+        try:
+            after = read_snapshot(sp, pid, expected_revision=revision)
+        except RevisionChanged:
+            mismatch = "revision mismatch"
+            continue
+        if tuple(e.uri for e in after.entries) == expected:
+            return after
+        mismatch = f"expected {len(expected)} tracks in order, received {len(after.entries)}"
+    raise PlaylistError(f"Spotify playlist verification failed ({mismatch}). Replan from a fresh read.")
 
 
 def apply_plan(

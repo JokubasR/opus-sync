@@ -280,6 +280,7 @@ def test_unavailable_append_is_not_replayed_after_ambiguous_success(sync, spotif
 
     with monkeypatch.context() as patch:
         patch.setattr(spotify, "playlist_items", opaque)
+        patch.setattr("opus.playlist.time.sleep", lambda _: None)
         with pytest.raises(PlaylistError):
             sync()
         after = revisions(spotify)

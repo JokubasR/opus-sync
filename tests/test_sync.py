@@ -217,9 +217,39 @@ def test_append_timeout_after_partial_success_is_not_replayed():
     sp.playlist_remove_specific_occurrences_of_items.assert_not_called()
 
 
-def test_no_cleanup_if_append_is_acknowledged_but_content_does_not_match():
+def test_delayed_revision_and_stale_items_only_retry_reads(monkeypatch):
+    sleep = Mock()
+    monkeypatch.setattr("opus.playlist.time.sleep", sleep)
     sp = client()
-    sp.playlist.side_effect = [{"snapshot_id": r} for r in ["v1", "v2", "v2"]]
+    # Preflight, stale metadata, current metadata with stale items, then a consistent read.
+    sp.playlist.side_effect = [{"snapshot_id": r} for r in ["v1", "v1", "v2", "v2", "v2", "v2"]]
+    sp.playlist_add_items.return_value = {"snapshot_id": "v2"}
+    sp.playlist_items.side_effect = [page("a"), page("ab")]
+    after = apply_plan(sp, plan(snapshot("a"), [uri("a"), uri("b")], now=NOW))
+    assert after.snapshot_id == "v2" and after.entries == snapshot("ab").entries
+    assert sleep.call_args_list == [call(2), call(8)]
+    assert sp.playlist_items.call_count == 2
+    sp.playlist_add_items.assert_called_once_with("id", [uri("b")])
+
+
+def test_foreign_revision_never_verifies_or_triggers_cleanup(monkeypatch):
+    sleep = Mock()
+    monkeypatch.setattr("opus.playlist.time.sleep", sleep)
+    sp = client()
+    sp.playlist.side_effect = [{"snapshot_id": r} for r in ["v1", "v3", "v3", "v3", "v3"]]
+    sp.playlist_add_items.return_value = {"snapshot_id": "v2"}
+    with pytest.raises(PlaylistError, match="revision mismatch"):
+        apply_plan(sp, plan(snapshot("a"), [uri("b")], now=NOW))
+    assert sleep.call_args_list == [call(2), call(8), call(20)]
+    sp.playlist_items.assert_not_called()
+    sp.playlist_add_items.assert_called_once()
+    sp.playlist_remove_specific_occurrences_of_items.assert_not_called()
+
+
+def test_no_cleanup_if_append_is_acknowledged_but_content_does_not_match(monkeypatch):
+    monkeypatch.setattr("opus.playlist.time.sleep", Mock())
+    sp = client()
+    sp.playlist.side_effect = [{"snapshot_id": r} for r in ["v1"] + ["v2"] * 8]
     sp.playlist_add_items.return_value = {"snapshot_id": "v2"}
     sp.playlist_items.return_value = page("a")
     with pytest.raises(PlaylistError, match="verification"):
@@ -247,10 +277,11 @@ def test_missing_revision_after_append_aborts_cleanup():
     sp.playlist_remove_specific_occurrences_of_items.assert_not_called()
 
 
-def test_delete_batches_keep_positions_valid_and_verify_final_state():
+def test_delete_batches_keep_positions_valid_and_verify_final_state(monkeypatch):
+    monkeypatch.setattr("opus.playlist.time.sleep", Mock())
     sp = client()
     before = snapshot(["keep", *range(220)])
-    sp.playlist.side_effect = [{"snapshot_id": r} for r in ["v1", "v2", "v3", "v4", "v4"]]
+    sp.playlist.side_effect = [{"snapshot_id": r} for r in ["v1", "v2", "v3"] + ["v4"] * 8]
     remove = sp.playlist_remove_specific_occurrences_of_items
     remove.side_effect = [{"snapshot_id": r} for r in ["v2", "v3", "v4"]]
     sp.playlist_items.return_value = page(["wrong"])

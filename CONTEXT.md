@@ -38,6 +38,7 @@ Python 3.13 fits the existing DietPi Docker job, Spotipy login flow and SQLite v
 | Spotify returns 429 | Persist a retry deadline, falling back to 60 seconds plus a one second margin. | Let the timer try after that deadline. |
 | Connection failure, timeout or transient server error | Retry a read at most twice, with 1 and 2 second delays. | Check the history if the next timer also fails. |
 | Revision changes during initial pagination | Throw away the mixed pages and read once more from the start. | If the second read fails, wait for edits to settle. |
+| Spotify acknowledges a change but returns a different revision or track sequence | Retry verification reads after 2, 8 and 20 seconds. Never repeat the write. | If still inconsistent, inspect the playlist before another run. |
 | Ambiguous append | Save intent before sending the batch. Force a fresh item read on the next run. Block if a changed revision still hides a requested addition. | Review the URI in Spotify. Resolve availability or suppress a bad match through an override. |
 | Failure during writes | End the run. Checkpoint each verified playlist. | Inspect the playlist and the verified list in history. The next run computes the remaining work. |
 
