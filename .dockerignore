@@ -1,0 +1,14 @@
+*
+!requirements.txt
+!requirements-dev.txt
+!pyproject.toml
+!entrypoint.sh
+!opus_sync.py
+!authorize.py
+!opus
+!opus/*.py
+!opus/*.html
+!tests
+!tests/*.py
+**/__pycache__
+**/*.pyc

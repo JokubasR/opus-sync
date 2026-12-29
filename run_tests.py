@@ -3,7 +3,9 @@
 Test runner for opus_sync tests.
 Run this script to execute all tests.
 """
+
 import sys
+
 import pytest
 
 if __name__ == "__main__":

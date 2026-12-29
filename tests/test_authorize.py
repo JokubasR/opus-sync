@@ -1,27 +1,27 @@
 import json
 import socket
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
-from pathlib import Path
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import authorize
 
 
-@pytest.mark.parametrize("redirect", [
-    "http://0.0.0.0:8000/callback",
-    "http://127.0.0.1/callback",
-    "http://127.0.0.1:8000/callback?query=1",
-])
+@pytest.mark.parametrize(
+    "redirect",
+    [
+        "http://0.0.0.0:8000/callback",
+        "http://127.0.0.1/callback",
+        "http://127.0.0.1:8000/callback?query=1",
+    ],
+)
 def test_reject_unsafe_redirect(monkeypatch, redirect):
     monkeypatch.setenv("SPOTIPY_REDIRECT_URI", redirect)
-    with pytest.raises(ValueError, match="127.0.0.1"):
+    with pytest.raises(ValueError, match=r"127\.0\.0\.1"):
         authorize.authorize()
 
 
@@ -32,7 +32,9 @@ def test_loopback_authorization(monkeypatch, tmp_path, capsys, caplog):
     cache = tmp_path / ".token-cache"
     response = Mock()
     response.json.return_value = {
-        "access_token": "private-access", "refresh_token": "private-refresh", "expires_in": 3600,
+        "access_token": "private-access",
+        "refresh_token": "private-refresh",
+        "expires_in": 3600,
     }
     post = Mock(side_effect=[RuntimeError("private-error"), response])
     monkeypatch.setattr(requests.Session, "post", post)
@@ -98,6 +100,13 @@ def test_loopback_authorization(monkeypatch, tmp_path, capsys, caplog):
     assert saved["scope"] == "playlist-modify-public"
     output = capsys.readouterr()
     visible = output.out + output.err + caplog.text + "".join(bodies)
-    for secret in (state, "test-secret", "private-code", "failed-code", "private-access",
-                   "private-refresh", "private-error"):
+    for secret in (
+        state,
+        "test-secret",
+        "private-code",
+        "failed-code",
+        "private-access",
+        "private-refresh",
+        "private-error",
+    ):
         assert secret not in visible

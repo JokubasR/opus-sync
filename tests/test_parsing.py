@@ -1,123 +1,118 @@
-import unittest
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import UTC, datetime, timedelta
 
-import sys
-import os
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+import pytest
 
-from opus_sync import parse_records, _parse_dt, VILNIUS_TZ, ART_TITLE_RE, YEAR_RE, FEAT_RE
+from opus.feed import VILNIUS_TZ, Play, parse_records
+
+NOW = datetime(2026, 12, 29, 12, 20, tzinfo=UTC)
 
 
-class TestParsing(unittest.TestCase):
-    def test_parse_dt_timestamp(self):
-        """Test parsing datetime from timestamp."""
-        # Test with millisecond timestamp
-        timestamp = 1625000000000  # 2021-06-29 19:33:20 UTC
-        expected = datetime.fromtimestamp(timestamp / 1000, tz=VILNIUS_TZ)
-        self.assertEqual(_parse_dt(timestamp), expected)
-
-    def test_parse_dt_string(self):
-        """Test parsing datetime from string."""
-        # Test with string format
-        dt_str = "2025.05.26 15:51"
-        expected = datetime.strptime(dt_str, "%Y.%m.%d %H:%M").replace(tzinfo=VILNIUS_TZ)
-        self.assertEqual(_parse_dt(dt_str), expected)
-
-    def test_parse_dt_invalid(self):
-        """Test parsing invalid datetime."""
-        # Test with invalid inputs
-        self.assertIsNone(_parse_dt(None))
-        self.assertIsNone(_parse_dt("invalid date"))
-        self.assertIsNone(_parse_dt({}))
-
-    def test_art_title_re(self):
-        """Test artist-title regex pattern."""
-        # Valid format
-        m = ART_TITLE_RE.match("Artist Name - Song Title")
-        self.assertIsNotNone(m)
-        artist, title = m.groups()
-        self.assertEqual(artist, "Artist Name")
-        self.assertEqual(title, "Song Title")
-
-        # Invalid format
-        self.assertIsNone(ART_TITLE_RE.match("Artist Name: Song Title"))
-
-    def test_year_re(self):
-        """Test year regex pattern."""
-        # With year
-        self.assertEqual(YEAR_RE.sub("", "Song Title (2024)"), "Song Title ")
-
-        # Without year
-        self.assertEqual(YEAR_RE.sub("", "Song Title"), "Song Title")
-
-    def test_feat_re(self):
-        """Test featuring artist regex pattern."""
-        # With feat
-        self.assertEqual(FEAT_RE.sub("", "Song Title (feat. Another Artist)"), "Song Title ")
-        self.assertEqual(FEAT_RE.sub("", "Song Title (ft. Another Artist)"), "Song Title ")
-
-        # Without feat
-        self.assertEqual(FEAT_RE.sub("", "Song Title"), "Song Title")
-
-    def test_parse_records_empty(self):
-        """Test parsing empty records list."""
-        self.assertEqual(parse_records([]), [])
-
-    def test_parse_records_valid(self):
-        """Test parsing valid records."""
-        now = datetime.now(tz=VILNIUS_TZ)
-
-        # Create test records
-        records = [
-            {"dt": now.timestamp() * 1000, "song": "Artist1 - Title1"},
-            {"time": (now - timedelta(hours=1)).timestamp() * 1000, "song": "Artist2 - Title2 (2024)"},
-            {"timestamp": (now - timedelta(hours=2)).timestamp() * 1000, "name": "Artist3 - Title3 (feat. Someone)"},
-            # Old record (beyond cutoff)
-            {"dt": (now - timedelta(hours=100)).timestamp() * 1000, "song": "OldArtist - OldTitle"},
-            # Invalid format
-            {"dt": now.timestamp() * 1000, "song": "Invalid Format"},
-            # Empty song
-            {"dt": now.timestamp() * 1000, "song": ""},
-            # Duplicate (should be deduplicated and kept as earliest instance)
-            {"dt": (now - timedelta(hours=3)).timestamp() * 1000, "song": "Artist1 - Title1"},
-        ]
-
-        result = parse_records(records)
-
-        # Should have 3 valid records (deduplicated)
-        self.assertEqual(len(result), 3)
-
-        # Check content of first record (Artist1 is first because its duplicate is earliest)
-        self.assertEqual(result[0][1], "Artist1")
-        self.assertEqual(result[0][2], "Title1")
-
-        # Check content of second record
-        self.assertEqual(result[1][1], "Artist3")
-        self.assertEqual(result[1][2], "Title3")
-
-        # Check content of third record
-        self.assertEqual(result[2][1], "Artist2")
-        self.assertEqual(result[2][2], "Title2")  # Year should be removed
-
-    def test_parse_records_deduplication(self):
-        """Test deduplication of records."""
-        now = datetime.now(tz=VILNIUS_TZ)
-
-        # Create test records with duplicates (different case)
-        records = [
-            {"dt": now.timestamp() * 1000, "song": "Artist - Title"},
-            {"dt": (now - timedelta(hours=1)).timestamp() * 1000, "song": "ARTIST - title"},
-            {"dt": (now - timedelta(hours=2)).timestamp() * 1000, "song": "artist - TITLE"},
-        ]
-
-        result = parse_records(records)
-
-        # Should have only 1 record (earliest one)
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0][1], "artist")
-        self.assertEqual(result[0][2], "TITLE")
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        "2026.12.29 14:20",
+        "2026-12-29 14:20:00",
+        "2026-12-29T12:20:00Z",
+        "2026-12-29T13:20:00+01:00",
+        NOW.timestamp(),
+        int(NOW.timestamp() * 1000),
+        str(int(NOW.timestamp())),
+    ],
+)
+def test_local_and_absolute_airtimes(stamp):
+    assert parse_records([{"time": stamp, "name": "Artist - Song"}], now=NOW) == [
+        Play(NOW, "Artist", "Song")
+    ]
 
 
-if __name__ == '__main__':
-    unittest.main()
+def test_latest_repeat_wins_in_airtime_order_for_unsorted_rows():
+    rows = [
+        {"dt": "2026.12.29 14:12", "song": "Artist - Song"},
+        {"dt": "2026.12.29 14:00", "song": "ARTIST-SONG(2025)"},
+        {"timestamp": NOW.timestamp() - 600, "song": "Singer-Title (ft. Guest)"},
+    ]
+    plays = parse_records(rows, now=NOW)
+    assert [p.key for p in plays] == ["singer - title", "artist - song"]
+    assert plays[1] == Play(NOW - timedelta(minutes=8), "Artist", "Song")
+
+
+@pytest.mark.parametrize(
+    ("raw", "artist", "title"),
+    [
+        ("Artist - Title (feat. Guest) (2024)", "Artist", "Title"),
+        ("SMADAR Omri - Smolyan (ft. Nenor) (Night mix)", "SMADAR Omri", "Smolyan (Night mix)"),
+        ("Fasil-i Jazz-SEKER OGALN(2026)", "Fasil-i Jazz", "SEKER OGALN"),
+        ("AUREN-1-1=1(2020)", "AUREN", "1-1=1"),
+        ("ARTIST-TITLE - Radio Edit (2026)", "ARTIST", "TITLE - Radio Edit"),
+        ("Alda-Mėta — Static and Salt (2026)", "Alda-Mėta", "Static and Salt"),
+        ("Alda-Mėta - Static and Salt (Club Mix)", "Alda-Mėta", "Static and Salt (Club Mix)"),
+        ("Alda-Mėta - Live and Let Live", "Alda-Mėta", "Live and Let Live"),
+        (
+            "HOT CHIP/Fay MILTON/Brian ENO - OP-40 (aut. Paulius Kilbauskas)",
+            "HOT CHIP/Fay MILTON/Brian ENO",
+            "OP-40",
+        ),
+    ],
+)
+def test_artist_title_split_and_tag_cleanup(raw, artist, title):
+    assert parse_records([{"dt": NOW.timestamp(), "song": raw}], now=NOW) == [Play(NOW, artist, title)]
+
+
+def test_malformed_and_empty_records_are_skipped():
+    rows = [None, "bad format", {}, {"dt": "???", "song": "Artist-Title"}]
+    rows.extend(
+        {"song": "A-B", "dt": bad}
+        for bad in (
+            None,
+            True,
+            10**400,
+            [],
+            {},
+            float("nan"),
+            float("inf"),
+            "2026-12-29",
+        )
+    )
+    rows.extend(
+        {"dt": NOW.timestamp(), "song": bad}
+        for bad in (
+            [],
+            True,
+            {},
+            "A:B",
+            "-",
+            "-Song",
+            "TOPS-",
+            "A-(2026)",
+            "Artist - (feat. Guest)",
+        )
+    )
+    assert parse_records(rows, now=NOW) == []
+    with pytest.raises(ValueError, match="timezone-aware"):
+        parse_records([], now=NOW.replace(tzinfo=None))
+
+
+@pytest.mark.parametrize("month, day", [(3, 30), (10, 26)])
+def test_window_uses_elapsed_hours_across_clock_changes(month, day):
+    now = datetime(2026, month, day, 9, tzinfo=VILNIUS_TZ)
+    rows = [
+        {"dt": now.timestamp() - age, "song": f"A-{age}"}
+        for age in (
+            72 * 3600 + 1,
+            72 * 3600,
+            0,
+            -1,
+        )
+    ]
+    assert [p.title for p in parse_records(rows, now=now)] == ["259200", "0"]
+
+
+def test_nonexistent_spring_wall_time_is_rejected():
+    now = datetime(2026, 3, 29, 10, tzinfo=UTC)
+    assert parse_records([{"dt": "2026.03.29 03:15", "song": "A-B"}], now=now) == []
+
+
+def test_autumn_repeat_hour_accepts_both_iso_offsets_and_keeps_later_instant():
+    now = datetime(2026, 10, 25, 10, tzinfo=UTC)
+    rows = [{"dt": f"2026-10-25T03:15:00+0{offset}:00", "song": "A-B"} for offset in (2, 3)]
+    assert parse_records(rows, now=now) == [Play(now.replace(hour=1, minute=15), "A", "B")]

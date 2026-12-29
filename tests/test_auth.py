@@ -1,20 +1,17 @@
 import json
-import sys
 import time
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import requests
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import opus_sync
+from opus import spotify
 
 
 @pytest.fixture
 def auth(monkeypatch, tmp_path):
     cache = tmp_path / ".token-cache"
-    monkeypatch.setattr(opus_sync, "CACHE_PATH", str(cache))
+    monkeypatch.setenv("CACHE_DIR", str(tmp_path))
     monkeypatch.setenv("SPOTIPY_CLIENT_ID", "test-client")
     monkeypatch.setenv("SPOTIPY_CLIENT_SECRET", "test-secret")
     monkeypatch.setenv("SPOTIPY_REDIRECT_URI", "http://127.0.0.1:8000/callback")
@@ -29,13 +26,15 @@ def test_bootstrap_then_use_rotated_token(auth, monkeypatch):
     cache, post = auth
     monkeypatch.setenv("SPOTIPY_REFRESH_TOKEN", "old-refresh")
     post.return_value.json.return_value = {
-        "access_token": "first-access", "refresh_token": "rotated", "expires_in": 3600,
+        "access_token": "first-access",
+        "refresh_token": "rotated",
+        "expires_in": 3600,
     }
-    opus_sync.get_spotify()
+    spotify.get_spotify()
     assert post.call_args.kwargs["data"]["refresh_token"] == "old-refresh"
     assert json.loads(cache.read_text())["refresh_token"] == "rotated"
 
-    client = opus_sync.get_spotify()
+    client = spotify.get_spotify()
     assert post.call_count == 1
     # Expire the access token during a run. Spotipy must also retain the
     # current refresh token if the next response omits a replacement.
@@ -53,21 +52,27 @@ def test_missing_cache_or_required_scope_never_prompts(auth, scope):
     if scope:
         cache.write_text(json.dumps({"scope": scope, "refresh_token": "wrong-scope"}))
     with pytest.raises(RuntimeError, match="Reauthorize Spotify"):
-        opus_sync.get_spotify()
+        spotify.get_spotify()
     post.assert_not_called()
 
 
 def test_revoked_token_does_not_retry_or_print_secrets(auth, monkeypatch, capsys, caplog):
     cache, post = auth
-    cache.write_text(json.dumps({
-        "scope": opus_sync.SCOPE, "expires_at": 0, "refresh_token": "revoked-token",
-    }))
+    cache.write_text(
+        json.dumps(
+            {
+                "scope": spotify.SCOPE,
+                "expires_at": 0,
+                "refresh_token": "revoked-token",
+            }
+        )
+    )
     monkeypatch.setenv("SPOTIPY_REFRESH_TOKEN", "old-refresh")
     response = post.return_value
     response.raise_for_status.side_effect = requests.HTTPError(response=response)
     response.json.return_value = {"error": "invalid_grant", "error_description": "revoked-token"}
-    with pytest.raises(RuntimeError, match="invalid_grant.*Reauthorize Spotify") as exc:
-        opus_sync.get_spotify()
+    with pytest.raises(RuntimeError, match=r"invalid_grant.*Reauthorize Spotify") as exc:
+        spotify.get_spotify()
     post.assert_called_once()
     assert post.call_args.kwargs["data"]["refresh_token"] == "revoked-token"
     output = capsys.readouterr()

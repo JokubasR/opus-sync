@@ -1,177 +1,311 @@
-import unittest
-from unittest.mock import patch, MagicMock, call
-import json
-from datetime import datetime, timedelta
+"""Run the whole sync against a stateful Spotify double and a real on-disk cache."""
 
-import sys
-import os
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from datetime import timedelta
 
-from opus_sync import main, VILNIUS_TZ
+import pytest
+import requests
 
+from opus.demo import DEMO_NOW, DEMO_RECORDS, DemoSpotify
+from opus.playlist import PlaylistError, read_snapshot
+from opus.store import history, open_store
+from opus.sync import Targets, run
 
-class TestMain(unittest.TestCase):
-    @patch('opus_sync.get_spotify')
-    @patch('opus_sync.ensure_cache')
-    @patch('opus_sync.fetch_opus')
-    @patch('opus_sync.search_track')
-    @patch('opus_sync.get_cached_track_dnb_status')
-    @patch('opus_sync.cache_track_dnb_status')
-    @patch('opus_sync.is_dnb_track')
-    @patch('opus_sync.playlist_snapshot')
-    @patch('opus_sync.remove_old')
-    @patch('opus_sync.add_new')
-    def test_main_flow(self, mock_add_new, mock_remove_old, mock_playlist_snapshot, 
-                      mock_is_dnb_track, mock_cache_track_dnb_status, mock_get_cached_track_dnb_status,
-                      mock_search_track, mock_fetch_opus, mock_ensure_cache, mock_get_spotify):
-        """Test the main function flow."""
-        # Setup mocks
-        mock_sp = MagicMock()
-        mock_get_spotify.return_value = mock_sp
-
-        mock_conn = MagicMock()
-        mock_ensure_cache.return_value = mock_conn
-
-        # Mock fetch_opus to return some records
-        now = datetime.now(tz=VILNIUS_TZ)
-        mock_fetch_opus.return_value = [
-            {"dt": now.timestamp() * 1000, "song": "Artist1 - Title1"},
-            {"dt": now.timestamp() * 1000, "song": "Artist2 - Title2"},
-            {"dt": now.timestamp() * 1000, "song": "Artist3 - Title3"}
-        ]
-
-        # Mock search_track to return URIs for the first two tracks and None for the third
-        def mock_search_side_effect(sp, conn, artist, title, return_cache_flag=False, track_details=None):
-            if artist == "Artist1":
-                return ("spotify:track:111", False) if return_cache_flag else "spotify:track:111"
-            elif artist == "Artist2":
-                return ("spotify:track:222", True) if return_cache_flag else "spotify:track:222"
-            else:
-                return (None, False) if return_cache_flag else None
-
-        mock_search_track.side_effect = mock_search_side_effect
-
-        # Mock DNB status cache
-        def mock_dnb_cache_side_effect(conn, uri):
-            if uri == "spotify:track:111":
-                return (True, {"name": "Track1", "artists": [{"name": "Artist1"}]})
-            return None
-
-        mock_get_cached_track_dnb_status.side_effect = mock_dnb_cache_side_effect
-
-        # Mock is_dnb_track to return False for the second track
-        mock_is_dnb_track.return_value = False
-
-        # Mock track details
-        mock_sp.track.return_value = {"name": "Track2", "artists": [{"name": "Artist2"}]}
-
-        # Mock playlist snapshots
-        main_snapshot = [(0, now - timedelta(hours=1), "spotify:track:old1")]
-        dnb_snapshot = [(0, now - timedelta(hours=1), "spotify:track:old_dnb")]
-
-        mock_playlist_snapshot.side_effect = [main_snapshot, dnb_snapshot]
-
-        # Mock remove_old to return 1 for both playlists
-        mock_remove_old.return_value = 1
-
-        # Mock add_new to return the number of tracks added
-        mock_add_new.side_effect = lambda sp, uris, playlist_id: len(uris)
-
-        # Call the main function
-        with patch('opus_sync.PLAYLIST_ID', 'main_playlist_id'), \
-             patch('opus_sync.DNB_PLAYLIST_ID', 'dnb_playlist_id'):
-            main()
-
-        # Verify the mocks were called correctly
-        mock_get_spotify.assert_called_once()
-        mock_ensure_cache.assert_called_once()
-        mock_fetch_opus.assert_called_once()
-
-        # Should call search_track for all 3 records
-        self.assertEqual(mock_search_track.call_count, 3)
-
-        # Should check DNB cache for both found tracks
-        self.assertEqual(mock_get_cached_track_dnb_status.call_count, 2)
-
-        # Should call is_dnb_track for the second track (not cached)
-        mock_is_dnb_track.assert_called_once_with(mock_sp, {"name": "Track2", "artists": [{"name": "Artist2"}]}, mock_conn)
-
-        # Should cache DNB status for the second track
-        mock_cache_track_dnb_status.assert_called_once()
-
-        # Should get playlist snapshots
-        self.assertEqual(mock_playlist_snapshot.call_count, 2)  # one snapshot per playlist
-
-        # Should remove old tracks from both playlists
-        self.assertEqual(mock_remove_old.call_count, 2)
-
-        # Should add new tracks to both playlists
-        self.assertEqual(mock_add_new.call_count, 2)
-
-        # Verify the correct URIs were added to each playlist
-        main_playlist_calls = [call for call in mock_add_new.call_args_list if call[0][2] == 'main_playlist_id']
-        dnb_playlist_calls = [call for call in mock_add_new.call_args_list if call[0][2] == 'dnb_playlist_id']
-
-        self.assertEqual(len(main_playlist_calls), 1)
-        self.assertEqual(len(dnb_playlist_calls), 1)
-
-        # Main playlist should have both tracks
-        main_uris = main_playlist_calls[0][0][1]
-        self.assertEqual(len(main_uris), 2)
-        self.assertIn("spotify:track:111", main_uris)
-        self.assertIn("spotify:track:222", main_uris)
-
-        # DNB playlist should have only the first track
-        dnb_uris = dnb_playlist_calls[0][0][1]
-        self.assertEqual(len(dnb_uris), 1)
-        self.assertIn("spotify:track:111", dnb_uris)
-
-    @patch('opus_sync.get_spotify')
-    @patch('opus_sync.ensure_cache')
-    @patch('opus_sync.fetch_opus')
-    @patch('opus_sync.playlist_snapshot')
-    @patch('opus_sync.logging')
-    def test_main_empty_records(self, mock_logging, mock_playlist_snapshot, mock_fetch_opus, mock_ensure_cache, mock_get_spotify):
-        """Test main function with empty records."""
-        # Setup mocks
-        mock_sp = MagicMock()
-        mock_get_spotify.return_value = mock_sp
-
-        mock_conn = MagicMock()
-        mock_ensure_cache.return_value = mock_conn
-
-        # Mock fetch_opus to return empty list
-        mock_fetch_opus.return_value = []
-
-        # Mock playlist_snapshot to return an empty list
-        mock_playlist_snapshot.return_value = []
-
-        # Call the main function
-        main()
-
-        # Verify the mocks were called correctly
-        mock_get_spotify.assert_called_once()
-        mock_ensure_cache.assert_called_once()
-        mock_fetch_opus.assert_called_once()
-
-        mock_playlist_snapshot.assert_not_called()
-
-        # Should log that 0 records were fetched
-        mock_logging.info.assert_any_call("Fetched %d recent records", 0)
-
-    @patch('opus_sync.get_spotify')
-    @patch('opus_sync.ensure_cache')
-    @patch('opus_sync.fetch_opus')
-    @patch('opus_sync.playlist_snapshot')
-    def test_main_exception(self, mock_playlist_snapshot, mock_fetch_opus, mock_ensure_cache, mock_get_spotify):
-        """Test main function with exception."""
-        # Setup mocks
-        mock_get_spotify.side_effect = Exception("Test exception")
-
-        # Call the main function and expect it to raise an exception
-        with self.assertRaises(Exception):
-            main()
+BOTH = Targets("main", "dnb")
 
 
-if __name__ == '__main__':
-    unittest.main()
+@pytest.fixture
+def spotify():
+    return DemoSpotify()
+
+
+@pytest.fixture
+def database(tmp_path):
+    return tmp_path / "cache.sqlite3"
+
+
+@pytest.fixture
+def sync(spotify, database):
+    # Reopen the store each time, as the timer starts a new process per run.
+    def invoke(*, records=DEMO_RECORDS, now=DEMO_NOW, targets=BOTH, dry_run=False, **kwargs):
+        with open_store(database) as store:
+            return run(spotify, store, targets, records, now=now, dry_run=dry_run, **kwargs)
+
+    return invoke
+
+
+def revisions(spotify):
+    return [spotify.playlist(name)["snapshot_id"] for name in ("main", "dnb")]
+
+
+def test_preview_then_apply_then_repeat(spotify, database, sync):
+    initial = revisions(spotify)
+    preview = sync(dry_run=True)
+    assert preview.status == "preview"
+    assert preview.verified == [] and revisions(spotify) == initial
+    summary = preview.summary()
+    assert summary["rows"] == 8 and summary["unique"] == 5
+    assert summary["matched"] == 4 and summary["dnb"] == 2
+    assert summary["playlists"] == {
+        "main": {"before": 2, "add": 3, "remove": 1, "projected": 4},
+        "dnb": {"before": 100, "add": 2, "remove": 2, "projected": 100},
+    }
+    selected = next(m for m in preview.matches if m.play.artist == "Signal Finch")
+    assert selected.rank == 2
+    assert spotify.track(selected.uri)["artists"][0]["name"] == "Signal Finch"
+
+    applied = sync()
+    assert applied.status == "applied"
+    assert applied.verified == ["main", "dnb"]
+    assert applied.detail()["changes"] == preview.detail()["changes"]
+    after = revisions(spotify)
+    assert all(a != b for a, b in zip(initial, after, strict=True))
+    for name, change in preview.plans.items():
+        current = read_snapshot(spotify, name)
+        actual = [entry.uri for entry in current.entries]
+        assert len(actual) == len(set(actual)) == summary["playlists"][name]["projected"]
+        assert set(change.additions) <= set(actual)
+        assert not {entry.uri for entry in change.removals}.intersection(actual)
+
+    repeat = sync()
+    assert repeat.status == "unchanged" and revisions(spotify) == after
+    assert repeat.calls == {"playlist": 2}
+    assert repeat.summary()["sources"] == {"cache": 4, "cached miss": 1}
+    assert history(database) == [r.summary() for r in (repeat, applied, preview)]
+
+
+def test_recover_after_spotify_applied_second_append_but_response_was_lost(
+    spotify, sync, database, monkeypatch
+):
+    append = spotify.playlist_add_items
+
+    def lose_response(playlist_id, items):
+        response = append(playlist_id, items)
+        if playlist_id == "dnb":
+            raise requests.Timeout("private exception details")
+        return response
+
+    with monkeypatch.context() as patch:
+        patch.setattr(spotify, "playlist_add_items", lose_response)
+        with pytest.raises(requests.Timeout):
+            sync()
+
+    failed = history(database)[0]
+    assert failed["status"] == "failed" and failed["verified"] == ["main"]
+    assert failed["reason"] == "Timeout" and "private exception details" not in str(failed)
+    assert failed["calls"]["playlist_add_items"] == 2
+    assert len(read_snapshot(spotify, "dnb").entries) == 102
+    main_revision = spotify.playlist("main")
+
+    retry = sync()
+    assert retry.status == "applied" and not retry.plans["main"].changed
+    assert not retry.plans["dnb"].additions and len(retry.plans["dnb"].removals) == 2
+    assert retry.calls["playlist_add_items"] == 0
+    assert spotify.playlist("main") == main_revision
+    assert len(read_snapshot(spotify, "dnb").entries) == 100
+    assert sync().status == "unchanged"
+
+
+def test_invalid_second_playlist_aborts_before_first_write(spotify, sync, monkeypatch):
+    original = spotify.playlist_items
+    before = revisions(spotify)
+
+    def inconsistent(playlist_id, **kwargs):
+        page = original(playlist_id, **kwargs)
+        if playlist_id == "dnb":
+            page["total"] += 1
+        return page
+
+    monkeypatch.setattr(spotify, "playlist_items", inconsistent)
+    with pytest.raises(PlaylistError):
+        sync()
+    assert revisions(spotify) == before
+
+
+def test_guard_against_large_removal_and_explicit_recovery(sync, spotify):
+    # The demo archive has 100 tracks older than 72 hours. Use it as the rolling list.
+    targets = Targets("dnb")
+    before = revisions(spotify)
+    blocked = sync(targets=targets)
+    assert blocked.status == "blocked" and "--allow-large-removal" in blocked.reason
+    assert len(blocked.plans["main"].removals) == 100
+    assert revisions(spotify) == before
+
+    approved = sync(targets=targets, allow_large=True)
+    assert approved.status == "applied"
+    assert approved.plans == blocked.plans
+    assert len(read_snapshot(spotify, "dnb").entries) == 4
+    assert sync(targets=targets).status == "unchanged"
+
+
+def song(hours_ago, name):
+    return {"dt": (DEMO_NOW - timedelta(hours=hours_ago)).isoformat(), "song": name}
+
+
+@pytest.mark.parametrize(
+    ("records", "reason"),
+    [
+        ([], "empty"),
+        ([{"dt": "bad date", "song": "Unknown"}], "empty"),
+        ([song(7, "A - One"), song(40, "B - Two")], "stale"),
+        ([song(0, "A - One"), song(23, "B - Two")], "24 hours"),
+    ],
+)
+def test_feed_guards_run_before_spotify_even_with_override(sync, database, records, reason):
+    result = sync(records=records, allow_large=True)
+    assert result.status == "blocked" and reason in result.reason
+    assert not result.calls and not result.plans
+    assert history(database) == [result.summary()]
+
+
+@pytest.mark.parametrize(
+    ("fresh", "reason"),
+    [("Alda-Mėta - Static and Salt", "half"), ("Unknown - Other", "No songs")],
+)
+def test_bad_catalog_coverage_blocks_both_playlists(sync, spotify, fresh, reason):
+    before = revisions(spotify)
+    records = [song(0, fresh), song(26, "Unknown - First"), song(34, "Unknown - Second")]
+    blocked = sync(records=records, allow_large=True)
+    assert blocked.status == "blocked" and reason in blocked.reason
+    assert revisions(spotify) == before
+
+
+def test_misses_are_retried_after_vilnius_midnight(sync):
+    # 21:59 and 22:01 UTC are on different dates in Vilnius in December.
+    now = DEMO_NOW.replace(hour=21, minute=59)
+    records = [*DEMO_RECORDS, song(-9, "Riverglass - Copper Lanterns")]
+    first = sync(now=now, records=records, dry_run=True)
+    assert first.summary()["sources"]["no results"] == 1
+    same_day = sync(now=now, records=records, dry_run=True)
+    assert same_day.calls["search"] == 0
+    next_day = sync(now=now + timedelta(minutes=2), records=records, dry_run=True)
+    assert next_day.calls["search"] > 0
+    assert next_day.summary()["sources"] == {"cache": 4, "no results": 1}
+
+
+def test_external_edit_invalidates_only_one_cached_snapshot(sync, spotify):
+    sync()
+    before = read_snapshot(spotify, "main")
+    entry = before.entries[0]
+    spotify.playlist_remove_specific_occurrences_of_items(
+        "main", [{"uri": entry.uri, "positions": [entry.position]}], snapshot_id=before.snapshot_id
+    )
+    preview = sync(dry_run=True)
+    assert preview.calls["playlist_items"] == 1
+    assert preview.plans["main"].additions == (entry.uri,)
+    assert not preview.plans["dnb"].changed
+    assert sync().status == "applied"
+    assert sync().calls == {"playlist": 2}
+
+
+@pytest.mark.parametrize("unstable", [False, True])
+def test_revision_change_restarts_planning_once_before_any_write(sync, spotify, monkeypatch, unstable):
+    original = spotify.playlist
+    reads = []
+    initial = revisions(spotify)
+
+    def changing(name, **kwargs):
+        assert name == "main"
+        reads.append(name)
+        if unstable or len(reads) == 1:
+            return {"snapshot_id": f"other-{len(reads)}"}
+        return original(name, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(spotify, "playlist", changing)
+        if unstable:
+            with pytest.raises(PlaylistError, match="changed"):
+                sync(targets=Targets("main"))
+        else:
+            preview = sync(targets=Targets("main"), dry_run=True)
+            assert preview.calls["playlist_items"] == 2
+            assert preview.plans["main"].before.snapshot_id == initial[0]
+    assert len(reads) == 4 and revisions(spotify) == initial
+
+
+def test_main_only_avoids_classification_and_dnb_calls(sync, spotify):
+    before = spotify.playlist("dnb")
+    applied = sync(targets=Targets("main"))
+    assert applied.verified == ["main"]
+    assert not applied.calls["artist"] and not applied.calls["track"]
+    assert spotify.playlist("dnb") == before
+    assert sync(targets=Targets("main")).calls == {"playlist": 1}
+
+
+def test_missing_genres_are_temporary_and_do_not_block_the_main_playlist(sync, spotify, monkeypatch):
+    before = spotify.playlist("dnb")
+    with monkeypatch.context() as patch:
+        patch.setattr(spotify, "artist", lambda artist_id: {"id": artist_id})
+        first = sync()
+    assert first.verified == ["main"]
+    assert spotify.playlist("dnb") == before
+    assert all(match.dnb is None for match in first.matches)
+    assert sync().calls == {"playlist": 1}
+    # Keep one fresh play in the sample so the 24h classification cooldown can lapse.
+    records = [*DEMO_RECORDS, song(-24, "Riverglass - Copper Lanterns")]
+    later = sync(now=DEMO_NOW + timedelta(days=1), records=records)
+    assert later.verified == ["main", "dnb"]
+    assert len(later.plans["dnb"].additions) == 2
+
+
+def test_manual_review_overrides_positive_and_negative_cache_without_poisoning_either(sync):
+    preview = sync(dry_run=True)
+    missing = next(m for m in preview.matches if not m.uri)
+    known = next(m for m in preview.matches if m.uri)
+    corrected = sync(dry_run=True, overrides={missing.play.key: known.uri, known.play.key: None})
+    assert corrected.summary()["sources"] == {"cache": 3, "ignored": 1, "manual": 1}
+    assert corrected.calls == {"playlist": 2}
+    restored = sync(dry_run=True)
+    assert restored.summary()["sources"] == {"cache": 4, "cached miss": 1}
+    assert restored.plans == preview.plans
+
+
+def test_invalid_clock_is_rejected_before_sync(sync):
+    with pytest.raises(ValueError, match="aware"):
+        sync(now=DEMO_NOW.replace(tzinfo=None))
+
+
+def test_targets_must_be_distinct():
+    with pytest.raises(ValueError):
+        Targets("same", "same")
+
+
+def test_unavailable_append_is_not_replayed_after_ambiguous_success(sync, spotify, monkeypatch):
+    original = spotify.playlist_items
+
+    def opaque(name, **kwargs):
+        page = original(name, **kwargs)
+        if name == "main" and page["total"] > 2:
+            page["items"][-1]["item"] = None
+        return page
+
+    with monkeypatch.context() as patch:
+        patch.setattr(spotify, "playlist_items", opaque)
+        with pytest.raises(PlaylistError):
+            sync()
+        after = revisions(spotify)
+        for _ in range(2):
+            retry = sync()
+            assert retry.status == "blocked" and "Unverified" in retry.reason
+            assert revisions(spotify) == after
+    assert sync().calls["playlist_add_items"] == 1  # Only DnB still needs appending.
+    assert sync().status == "unchanged"
+
+
+def test_repeated_airplay_measures_actual_span_and_malformed_does_not(sync):
+    rows = [song(25, "Riverglass - Copper Lanterns"), song(0, "Riverglass - Copper Lanterns")]
+    assert sync(records=rows, dry_run=True).status == "preview"
+    broken = sync(records=rows + [{}] * 100)
+    assert broken.status == "blocked" and not broken.calls
+
+
+def test_recheck_only_misses(sync):
+    sync()
+    rechecked = sync(retry_misses=True, dry_run=True)
+    assert rechecked.calls["search"] == 2
+    assert rechecked.summary()["sources"] == {"cache": 4, "no results": 1}
+
+
+@pytest.mark.parametrize("target", ["spotify:playlist:same", "https://open.spotify.com/playlist/same"])
+def test_targets_cannot_alias_the_same_playlist(target):
+    with pytest.raises(ValueError):
+        Targets("same", target)

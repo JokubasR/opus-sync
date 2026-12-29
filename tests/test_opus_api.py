@@ -1,160 +1,79 @@
-import unittest
-from unittest.mock import patch, MagicMock
-import json
-from datetime import datetime
+from unittest.mock import Mock, call
 
-import sys
-import os
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+import pytest
+import requests
 
-from opus_sync import fetch_opus
+from opus import feed
 
 
-class TestOpusAPI(unittest.TestCase):
-    @patch('opus_sync.requests.get')
-    def test_fetch_opus_success(self, mock_get):
-        """Test successful fetch from LRT Opus API."""
-        # Mock response with rdsList
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "rdsList": [
-                {"dt": 1625000000000, "song": "Artist1 - Title1"},
-                {"dt": 1624990000000, "song": "Artist2 - Title2"}
-            ]
-        }
-        mock_get.return_value = mock_response
-        
-        # Call the function
-        result = fetch_opus()
-        
-        # Verify the result
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]["song"], "Artist1 - Title1")
-        self.assertEqual(result[1]["song"], "Artist2 - Title2")
-        
-        # Verify the mock was called correctly
-        mock_get.assert_called_once()
-        self.assertIn("https://www.lrt.lt/api/json/rds?station=opus", mock_get.call_args[0][0])
-    
-    @patch('opus_sync.requests.get')
-    def test_fetch_opus_rds_key(self, mock_get):
-        """Test fetch with 'rds' key instead of 'rdsList'."""
-        # Mock response with rds
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "rds": [
-                {"dt": 1625000000000, "song": "Artist1 - Title1"},
-                {"dt": 1624990000000, "song": "Artist2 - Title2"}
-            ]
-        }
-        mock_get.return_value = mock_response
-        
-        # Call the function
-        result = fetch_opus()
-        
-        # Verify the result
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]["song"], "Artist1 - Title1")
-    
-    @patch('opus_sync.requests.get')
-    def test_fetch_opus_data_key(self, mock_get):
-        """Test fetch with 'data' key."""
-        # Mock response with data
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "data": [
-                {"dt": 1625000000000, "song": "Artist1 - Title1"},
-                {"dt": 1624990000000, "song": "Artist2 - Title2"}
-            ]
-        }
-        mock_get.return_value = mock_response
-        
-        # Call the function
-        result = fetch_opus()
-        
-        # Verify the result
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]["song"], "Artist1 - Title1")
-    
-    @patch('opus_sync.requests.get')
-    def test_fetch_opus_items_key(self, mock_get):
-        """Test fetch with 'items' key."""
-        # Mock response with items
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "items": [
-                {"dt": 1625000000000, "song": "Artist1 - Title1"},
-                {"dt": 1624990000000, "song": "Artist2 - Title2"}
-            ]
-        }
-        mock_get.return_value = mock_response
-        
-        # Call the function
-        result = fetch_opus()
-        
-        # Verify the result
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]["song"], "Artist1 - Title1")
-    
-    @patch('opus_sync.requests.get')
-    def test_fetch_opus_direct_list(self, mock_get):
-        """Test fetch with direct list response."""
-        # Mock response with direct list
-        mock_response = MagicMock()
-        mock_response.json.return_value = [
-            {"dt": 1625000000000, "song": "Artist1 - Title1"},
-            {"dt": 1624990000000, "song": "Artist2 - Title2"}
-        ]
-        mock_get.return_value = mock_response
-        
-        # Call the function
-        result = fetch_opus()
-        
-        # Verify the result
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]["song"], "Artist1 - Title1")
-    
-    @patch('opus_sync.requests.get')
-    def test_fetch_opus_unknown_structure(self, mock_get):
-        """Test fetch with unknown JSON structure."""
-        # Mock response with unknown structure
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "unknown_key": "unknown_value"
-        }
-        mock_get.return_value = mock_response
-        
-        # Call the function
-        result = fetch_opus()
-        
-        # Verify the result is empty
-        self.assertEqual(len(result), 0)
-    
-    @patch('opus_sync.requests.get')
-    def test_fetch_opus_non_json(self, mock_get):
-        """Test fetch with non-JSON response."""
-        # Mock response with ValueError on json()
-        mock_response = MagicMock()
-        mock_response.json.side_effect = ValueError("Invalid JSON")
-        mock_response.text = "Not a JSON response"
-        mock_get.return_value = mock_response
-        
-        # Call the function
-        result = fetch_opus()
-        
-        # Verify the result is empty
-        self.assertEqual(len(result), 0)
-    
-    @patch('opus_sync.requests.get')
-    def test_fetch_opus_request_error(self, mock_get):
-        """Test fetch with request error."""
-        # Mock response with request exception
-        mock_get.side_effect = Exception("Connection error")
-        
-        # Call the function and expect exception to be raised
-        with self.assertRaises(Exception):
-            fetch_opus()
+@pytest.fixture
+def http(monkeypatch):
+    get, sleep = Mock(), Mock()
+    monkeypatch.setattr(feed.requests, "get", get)
+    monkeypatch.setattr(feed.time, "sleep", sleep)
+    return get, sleep
 
 
-if __name__ == '__main__':
-    unittest.main()
+@pytest.mark.parametrize("key", ["rds", "rdsList", "data", "items", None])
+def test_read_known_payloads(http, key):
+    get, sleep = http
+    records = [{"dt": 1625000000000, "song": "Artist - Title"}]
+    get.return_value.json.return_value = {key: records} if key else records
+    assert feed.fetch_opus() == records
+    get.return_value.raise_for_status.assert_called_once()
+    assert get.call_args.args[0].startswith("https://www.lrt.lt/api/json/rds?station=opus&v=")
+    assert get.call_args.kwargs["timeout"] == (5, 15)
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("payload", [None, "text", [None], {"rds": {}}, {"unknown": []}])
+def test_unexpected_schema_is_not_an_empty_playlist(http, payload):
+    get, sleep = http
+    get.return_value.json.return_value = payload
+    with pytest.raises(ValueError, match="list of song records"):
+        feed.fetch_opus()
+    sleep.assert_not_called()
+
+
+def test_undecodable_response_is_not_retried(http):
+    get, sleep = http
+    get.return_value.json.side_effect = ValueError()
+    with pytest.raises(ValueError, match="invalid JSON"):
+        feed.fetch_opus()
+    sleep.assert_not_called()
+
+
+def error(status):
+    response = requests.Response()
+    response.status_code = status
+    return response
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_transient_failures_are_retried_with_backoff(http, status):
+    get, sleep = http
+    success = Mock()
+    success.json.return_value = {"rds": [{"song": "A-B"}]}
+    get.side_effect = [requests.ReadTimeout(), error(status), success]
+    assert feed.fetch_opus() == [{"song": "A-B"}]
+    assert get.call_count == 3
+    assert sleep.call_args_list == [call(1), call(2)]
+
+
+def test_bounded_connection_retries(http):
+    get, sleep = http
+    get.side_effect = requests.ConnectionError()
+    with pytest.raises(requests.ConnectionError):
+        feed.fetch_opus()
+    assert get.call_count == 3
+    assert sleep.call_count == 2
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429, 501])
+def test_rejections_are_never_retried(http, status):
+    get, sleep = http
+    get.return_value = error(status)
+    with pytest.raises(requests.HTTPError):
+        feed.fetch_opus()
+    assert get.call_count == 1
+    sleep.assert_not_called()

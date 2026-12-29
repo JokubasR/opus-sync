@@ -1,10 +1,11 @@
 """One-time Spotify authorization on the sync host over a loopback SSH tunnel."""
+
 import os
 import secrets
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Lock
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 from spotipy.cache_handler import CacheFileHandler
@@ -13,14 +14,24 @@ from spotipy.oauth2 import SpotifyOAuth
 
 def authorize():
     redirect = urlsplit(os.environ["SPOTIPY_REDIRECT_URI"])
-    if (redirect.scheme != "http" or redirect.hostname != "127.0.0.1"
-            or not redirect.port or redirect.query or redirect.fragment):
+    if (
+        redirect.scheme != "http"
+        or redirect.hostname != "127.0.0.1"
+        or not redirect.port
+        or redirect.query
+        or redirect.fragment
+    ):
         raise ValueError("Use a registered http://127.0.0.1:PORT/callback redirect URI")
     cache = Path(os.getenv("CACHE_DIR", "/data")) / ".token-cache"
     state = secrets.token_urlsafe(32)
-    oauth = SpotifyOAuth(scope="playlist-modify-public", state=state,
-                         open_browser=False, show_dialog=True, requests_timeout=15,
-                         cache_handler=CacheFileHandler(cache_path=str(cache)))
+    oauth = SpotifyOAuth(
+        scope="playlist-modify-public",
+        state=state,
+        open_browser=False,
+        show_dialog=True,
+        requests_timeout=15,
+        cache_handler=CacheFileHandler(cache_path=str(cache)),
+    )
     complete = False
     exchange = Lock()
 
@@ -55,7 +66,9 @@ def authorize():
             if not exchange.acquire(blocking=False):
                 return self.reply(409, "Sign-in already in progress.")
             try:
-                access = oauth.get_access_token(code=params["code"][0], check_cache=False, as_dict=False)
+                access = oauth.get_access_token(
+                    code=params["code"][0], check_cache=False, as_dict=False
+                )
                 token = oauth.cache_handler.get_cached_token()
                 if not token or not token.get("refresh_token") or token.get("access_token") != access:
                     raise RuntimeError("Could not save credentials")

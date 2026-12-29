@@ -1,6 +1,14 @@
 .token-cache
-track_cache.sqlite3
+track_cache.sqlite3*
 .env
+.venv/
 __pycache__/
 .DS_Store
 .idea
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+overrides.json
+reports/

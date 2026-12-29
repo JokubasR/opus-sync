@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Opus • Airplay log</title>
+<style>
+:root{--ink:#17221e;--muted:#57635f;--paper:#f6f5ee;--line:#d5d9cd;--orange:#ff6036;--lime:#ccfa73;--deep:#0f6046;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1152px,91vw);margin:auto;padding:26px 0 42px}
+h1,h2,h3,p{margin:0}
+header,.row,.end,.head,.pair,.controls,.paging,nav,.legend{display:flex;align-items:center;gap:12px}
+header,.head,.paging,.end,.pair{justify-content:space-between}
+header{padding-bottom:22px;border-bottom:1px solid var(--ink)}
+.logo{font-size:30px;font-weight:950;letter-spacing:-1.9px;line-height:1}
+small,.mono,th,.flag,.eyebrow{font:600 11px/1.4 var(--mono);letter-spacing:.065em;text-transform:uppercase}
+.eyebrow,small,th{color:var(--muted)}
+.flag{border-radius:100px;border:1px solid #aeb8a9;padding:5px 12px;display:inline-flex;align-items:center;gap:7px}
+.flag:before{content:'';background:var(--orange);width:8px;height:8px;border-radius:100%}
+h1{font-size:clamp(38px,5.3vw,72px);line-height:1.04;font-weight:700;letter-spacing:-.06em;margin-bottom:12px}
+h2{font-size:25px;line-height:1.2;font-weight:650;letter-spacing:-.04em}
+h3{font-size:18px;font-weight:650;letter-spacing:-.025em}
+p{color:var(--muted);max-width:76ch;text-wrap:pretty}
+.head{margin:34px 0 24px;align-items:end;flex-wrap:wrap}
+nav,.controls{flex-wrap:wrap;gap:6px}
+button,input,select{font:inherit;color:inherit;background:transparent;border:1px solid #bfc6b9;border-radius:7px;padding:8px 13px;font-size:14px;cursor:pointer}
+button{font-weight:550}
+button:disabled{opacity:.42;cursor:default}
+button:not(:disabled):hover{background:#e5e9dd}
+button[aria-pressed=true],button[aria-pressed=true]:hover{color:white;background:var(--ink);border-color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #0e836c;outline-offset:3px}
+#overview{background:var(--ink);color:var(--paper);border-radius:15px;padding:26px 30px 21px}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:20px}
+#stats>div{border-right:1px solid #41504a;padding-left:28px}
+#stats>div:first-child{padding:0}
+#stats>div:last-child{border:0}
+#stats small,.legend,.axis{color:#c4cfc5}
+#stats strong{font:600 clamp(38px,4vw,54px)/1.18 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.055em;display:block}
+#stats>div:nth-child(2) strong,.swatch{color:var(--lime)}
+#chart{display:flex;gap:3px;align-items:stretch;height:92px;border-bottom:1px solid #75867f;padding:0 0 3px}
+.bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;min-width:0;background:#23302a}
+.bar i{display:block;background:var(--lime)}
+.bar i:first-child{background:var(--orange)}
+.bar:hover{box-shadow:0 0 0 1px #fff}
+.axis,.legend{font:11px/1.4 var(--mono)}
+.axis{margin-top:5px}
+.legend{gap:15px;flex-wrap:wrap}
+.swatch:before,.miss:before{content:'';display:inline-block;width:8px;height:8px;background:currentColor;margin-right:6px}
+.miss{color:#ff967b}
+.chartfoot{margin-top:10px;flex-wrap:wrap}
+#plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:16px;margin-top:16px}
+.plan{padding:20px 24px;border:1px solid var(--line);border-radius:13px;background:#fffef9}
+.delta{font:600 13px var(--mono);color:var(--deep);white-space:nowrap}
+.plan .end{margin-top:12px;align-items:baseline;color:var(--muted)}
+.plan b{font-size:27px;color:var(--ink);letter-spacing:-.05em}
+.plan em{font-style:normal;color:var(--muted);font-weight:400}
+#message{font-size:14px;margin:12px 0;max-width:none}
+#message.alert{padding:14px;background:#ffe5d9;color:#792508;border-radius:8px}
+.section{padding:25px 0 0;margin-top:28px;border-top:1px solid var(--ink)}
+.section h2{margin-bottom:8px}
+.benchgrid{display:grid;grid-template-columns:1fr 1.15fr;gap:32px;margin-top:18px;align-items:start}
+.benchgrid p{margin:10px 0 0;max-width:50ch}
+.benchgrid strong{font-size:44px;line-height:1.1;letter-spacing:-.06em;color:var(--deep)}
+table{border-collapse:collapse;width:100%;text-align:left}
+th{font-size:10px;text-align:left;white-space:nowrap}
+td,th{padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+td{font-size:14px;overflow-wrap:anywhere}
+td:first-child,th:first-child{padding-left:0}
+td:last-child,th:last-child{padding-right:0}
+tr:last-child td{border-bottom:0}
+#bench td:nth-child(n+2),#bench th:nth-child(n+2){text-align:right}
+#bench tr.highlight{background:#deeecb;font-weight:650}
+#bench td,#bench th{padding:10px 9px}
+#library .end{flex-wrap:wrap}
+#library h2{margin:0}
+#filter{margin:18px 0 6px}
+#query{background:#fffef9;cursor:text;width:240px;padding:9px 13px}
+#songs{table-layout:fixed}
+#songs td:first-child{font-family:var(--mono);font-size:12px;color:var(--muted)}
+#songs td:nth-child(2){font-weight:560}
+#songs td:nth-child(3){color:var(--muted)}
+.catalog{display:block;color:var(--deep);font-size:13px;font-weight:450;margin-top:3px}
+#songs tr td{transition:background .1s}
+#songs tr:hover td{background:#edeee5}
+.tag{display:inline-block;border-radius:5px;padding:4px 8px;font-size:12px;font-weight:550;background:#e6e9df;color:#3e5048}
+.yes{background:#dcf4cf;color:#225739}
+.no{background:#ffe5d9;color:#793319}
+a{color:var(--deep);text-decoration-thickness:1px;text-underline-offset:3px}
+#count{font-size:14px;color:var(--muted)}
+.paging{padding:15px 0;border-top:1px solid var(--line)}
+footer{padding-top:18px;color:var(--muted);font-size:13px}
+[hidden]{display:none!important}
+@media(max-width:780px){
+main{padding-top:18px}
+header{flex-wrap:wrap;padding-bottom:15px}.logo{font-size:26px}
+.head{margin:26px 0 18px;gap:15px}
+#overview{padding:18px 16px}
+#stats{grid-template-columns:repeat(2,1fr);gap:13px 10px}
+#stats>div{padding-left:10px}#stats>div:nth-child(odd){padding:0}#stats>div:nth-child(even){border:0}
+#chart{gap:2px;height:78px}
+.benchgrid{grid-template-columns:auto;gap:10px}
+#songs,#songs tbody{display:block}#songs thead{display:none}
+#songs tr{display:grid;grid-template-columns:1fr auto;border-bottom:1px solid var(--line);gap:3px 8px;padding:13px 0}
+#songs td{padding:0;border:0}#songs td:first-child{grid-row:3;grid-column:1}#songs td:nth-child(2){grid-row:1;grid-column:1}#songs td:nth-child(3){grid-row:2;grid-column:1}#songs td:nth-child(n+4){text-align:right;grid-column:2}
+#songs td:last-child{grid-row:3}
+#query{width:100%}
+.flag{font-size:10px}.brandname{display:none}
+h2{font-size:22px}
+.legend{gap:8px;font-size:10px}
+button{font-size:13px;padding:8px 10px}.plan{padding:14px 16px}
+}
+@media print{body{background:white}nav,.controls,.paging{display:none}#overview{print-color-adjust:exact}tr,.plan{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="row"><svg width="37" height="32" viewBox="0 0 37 32" aria-hidden="true"><path stroke="#ff6036" stroke-width="4" stroke-linecap="round" d="M3 13v6M11 7v18M19 3v26M27 9v14M35 14v4"/></svg><span class="logo">OPUS</span><span class="mono brandname">/ Airplay log</span></div>
+<span id="badge" class="flag"></span>
+</header>
+<div class="head"><div><h1 id="title"></h1><p id="subtitle"></p></div><nav id="switch" aria-label="Run"></nav></div>
+<div id="overview">
+<div id="stats"></div>
+<div id="chart" role="img" aria-label="Unique recordings by hour of last play, past 72 hours"></div>
+<div class="end axis"><span>−72h</span><span>−48h</span><span>−24h</span><span>Run time</span></div>
+<div class="end chartfoot"><span class="legend">Latest play per song · hourly</span><span class="legend"><span class="swatch">Matched</span><span class="miss">Unmatched</span></span></div>
+</div>
+<div id="plans"></div>
+<p id="message" role="status"></p>
+<section class="section" id="bench" hidden>
+<h2>What changed on DietPi</h2>
+<div class="benchgrid">
+<div><strong id="saving"></strong><p id="why"></p><p id="tradeoff"></p></div>
+<table><thead><tr><th>Preview</th><th>Requests</th><th>Elapsed</th></tr></thead><tbody id="metrics"></tbody></table>
+</div>
+</section>
+<section class="section" id="library">
+<div class="end"><h2>Recording decisions</h2><span id="count" aria-live="polite"></span></div>
+<div class="controls" id="filter">
+<input type="search" id="query" placeholder="Find artist or title" aria-label="Find artist or title">
+<div class="controls" id="filters"></div>
+</div>
+<table id="songs"><thead><tr><th style="width:13%">Vilnius</th><th style="width:28%">Artist</th><th>Title</th><th style="width:17%">Decision</th><th style="width:12%">Recording</th></tr></thead><tbody id="table"></tbody></table>
+<div class="paging"><div class="row"><button id="prev">Previous</button><button id="next">Next</button></div><small id="page"></small></div>
+<p id="caption"></p>
+</section>
+<footer>Opus sync &nbsp; / &nbsp; 72 hours of LRT Opus &nbsp; / &nbsp; Europe/Vilnius</footer>
+</main>
+<script id="data" type="application/json"><!--OPUS_DATA--></script>
+<script>
+'use strict';
+const {runs,demo,comparison:proof}=JSON.parse(document.getElementById('data').textContent);
+const el=id=>document.getElementById(id);
+const text=(id,value)=>{el(id).textContent=value};
+const make=(parent,tag,value,cls)=>{
+  const e=document.createElement(tag);
+  if(value!==undefined)e.textContent=value;
+  if(cls)e.className=cls;
+  parent.append(e);
+  return e;
+};
+const day=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Vilnius',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
+const dateTime=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Vilnius',dateStyle:'medium',timeStyle:'short'});
+const number=n=>n.toLocaleString('en-GB');
+const total=r=>Object.values(r.calls).reduce((a,b)=>a+b,0);
+const duration=r=>(r.elapsed_ms/1000).toFixed(2)+' s';
+const size=15;
+let current,rows,view='All',page=0;
+function buttons(id,names,choice,action){
+  const node=el(id);node.replaceChildren();
+  for(const name of names){
+    const button=make(node,'button',name);
+    button.setAttribute('aria-pressed',String(name===choice));
+    button.onclick=()=>action(name);
+  }
+}
+function compare(){
+  if(!proof)return;
+  el('bench').hidden=false;
+  const {base1,base2,new1,new2,latest}=proof;
+  text('saving',total(base2)+' → '+total(new2)+' requests');
+  text('why','The repeat preview checked the revision of each playlist. This avoided rereading all '+total(base2)+' pages of tracks. The parser also retained the latest airing for '+latest+' repeated songs.');
+  text('tradeoff','Checking more candidates and playlist revisions cost extra time on the first pass. These timings come from one paired test with copied lookup tables, after a shared LRT fetch.');
+  for(const [label,r] of [['Previous · first',base1],['Refactor · first',new1],['Previous · repeat',base2],['Refactor · repeat',new2]]){
+    const tr=make(el('metrics'),'tr',undefined,r===new2?'highlight':'');
+    for(const value of [label,total(r),duration(r)])make(tr,'td',value);
+  }
+}
+function timeline(run){
+  const buckets=Array.from({length:72},()=>[0,0]);
+  for(const t of run.tracks){
+    const age=(Date.parse(run.started)-Date.parse(t.played))/3600000;
+    const index=Math.max(0,Math.min(71,71-Math.floor(age)));
+    buckets[index][t.uri?1:0]++;
+  }
+  const max=Math.max(1,...buckets.map(v=>v[0]+v[1]));
+  el('chart').replaceChildren();
+  buckets.forEach(([miss,hit],i)=>{
+    const node=make(el('chart'),'span',undefined,'bar');
+    node.title=(72-i)+'–'+(71-i)+' hours earlier · '+hit+' matched · '+miss+' unmatched';
+    for(const n of [miss,hit])make(node,'i').style.height=n/max*100+'%';
+  });
+}
+function display(index){
+  current=runs[index];
+  const r=current;
+  const labels=demo?['Preview','Apply','Repeat']:['First pass','Repeat','Recheck misses'];
+  if(runs.length>1)buttons('switch',labels,labels[index],label=>display(labels.indexOf(label)));
+  text('badge',demo?'Offline simulation':r.mode==='preview'?'Read-only preview':r.status);
+  text('title',demo?['Plan the changes','Verify both playlists','Nothing to change'][index]:'LRT Opus on Spotify');
+  text('subtitle',demo?'Fictional airplay and a simulated Spotify catalog. No network requests.':
+    dateTime.format(new Date(r.started))+' · Vilnius time · '+number(r.rows)+' source rows · '+total(r)+' Spotify requests');
+  el('stats').replaceChildren();
+  const stats=[['Unique songs',r.unique],['Matched songs',r.matched],['Distinct tracks',r.distinct_tracks],['DnB tracks',r.dnb]];
+  for(const [label,n] of stats){
+    const node=make(el('stats'),'div');
+    make(node,'small',label);make(node,'strong',number(n));
+  }
+  // The comparison stores totals only for the repeat preview.
+  timeline(r.tracks?r:runs[0]);
+  el('plans').replaceChildren();
+  for(const [name,p] of Object.entries(r.playlists)){
+    const card=make(el('plans'),'div',undefined,'plan');
+    const line=make(card,'div',undefined,'pair');
+    make(line,'h3',name==='main'?'Main playlist':'Drum & bass');
+    make(line,'span','+'+p.add+'   /   −'+p.remove,'delta');
+    const summary=make(card,'div',undefined,'end');
+    const summaryLabel=r.status==='blocked'?'Blocked':r.mode==='preview'?'Planned':r.verified.includes(name)?'Verified':'Pending';
+    make(summary,'small',summaryLabel);
+    const count=make(summary,'b');
+    make(count,'em',p.before+'  →  ');make(count,'span',p.projected);
+  }
+  let note=r.reason||'';
+  if(!note&&demo)note=[
+    'Signal Finch matched the second result after the artist check rejected the first. One song had no catalog match.',
+    'The simulated playlists were read back and checked against the plan. Both checks passed.',
+    'Both playlist revisions matched the cache. Two metadata reads, zero searches and zero writes.'
+  ][index];
+  if(!note&&proof)note=[
+    'Both versions started with the same cached matches and misses. All changes here are proposals.',
+    'The repeat preview used the same feed and both saved playlist revisions. The chart shows the shared input. Select First pass to see individual decisions.',
+    'Rechecking '+proof.rechecked+' misses took '+r.calls.search+' searches ('+duration(r)+') and found '+proof.found+' more matches. Compare LRT credits with Spotify metadata below. No playlist was edited.'
+  ][index];
+  if(!note)note=r.mode==='preview'?'Preview only. No playlist changes were sent.':'Verified playlists use the latest Spotify revision.';
+  text('message',note);el('message').className=r.reason?'alert':'';
+  el('library').hidden=!r.tracks;
+  if(!r.tracks)return;
+  rows=[...r.tracks].reverse();el('query').value='';setView(proof&&index===2?'New matches':'All');
+}
+function setView(choice){
+  view=choice;page=0;
+  buttons('filters',['All','New matches','DnB','Unmatched','Additions','Removals'],choice,setView);
+  list();
+}
+function list(){
+  const q=el('query').value.toLowerCase().trim();
+  const changes=current.changes;
+  const add=new Set(Object.values(changes).flatMap(p=>p.add));
+  let displayed=rows;
+  if(view==='Removals'){
+    displayed=Object.entries(changes).flatMap(([name,p])=>p.remove.map(uri=>({
+      source:'Remove',uri,artist:name==='main'?'Main playlist':'Drum & bass',title:uri
+    })));
+  }
+  const tests={'New matches':r=>r.source==='search',DnB:r=>r.dnb,Unmatched:r=>!r.uri,Additions:r=>add.has(r.uri)};
+  const filtered=displayed.filter(r=>{
+    if(tests[view]&&!tests[view](r))return false;
+    const meta=proof?.verified?.[r.uri];
+    return [r.artist,r.title,r.uri,meta?.title,meta?.artists].join(' ').toLowerCase().includes(q);
+  });
+  text('count',number(filtered.length)+' '+(filtered.length===1?'entry':'entries'));
+  const table=el('table');table.replaceChildren();
+  for(const t of filtered.slice(page*size,(page+1)*size)){
+    const line=make(table,'tr');
+    make(line,'td',t.played?day.format(new Date(t.played)):'—');
+    const artist=make(line,'td',t.artist);
+    const title=make(line,'td',t.title);
+    const meta=proof?.verified?.[t.uri];
+    if(meta){
+      make(artist,'span',meta.artists.join(', '),'catalog');
+      make(title,'span',meta.title,'catalog');
+    }
+    const why=make(line,'td');
+    let label=t.source==='search'?'Result #'+t.rank:t.source;
+    if(t.dnb)label+=' · DnB';
+    make(why,'span',label,'tag '+(t.uri?(t.source==='search'?'yes':''):'no'));
+    const link=make(line,'td');
+    if(!demo&&/^spotify:track:[A-Za-z0-9]{22}$/.test(t.uri||'')){
+      const a=make(link,'a','Spotify ↗');a.href='https://open.spotify.com/track/'+t.uri.split(':')[2];
+      a.target='_blank';a.rel='noreferrer noopener';
+    }else link.textContent=t.uri?'Demo':'—';
+  }
+  if(!filtered.length)make(make(table,'tr'),'td','No entries match this filter.').colSpan=5;
+  el('prev').disabled=!page;el('next').disabled=(page+1)*size>=filtered.length;
+  text('page',filtered.length?'Page '+(page+1)+' of '+Math.ceil(filtered.length/size):'No results');
+  text('caption',view==='Removals'?'Removals list the playlist and URI. Unavailable entries are protected.':'Each row is a unique artist and title. Different credits may resolve to the same Spotify recording. Cached matches were reused without rescoring.');
+}
+el('query').oninput=()=>{page=0;list()};
+el('prev').onclick=()=>{page--;list()};
+el('next').onclick=()=>{page++;list()};
+compare();display(proof?2:0);
+</script>
+</body>
+</html>

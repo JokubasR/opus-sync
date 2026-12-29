@@ -1,0 +1,33 @@
+name: Check Opus sync
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build test image
+        run: docker build --target tests -t opus-sync:test .
+      - name: Check types and formatting
+        run: |
+          docker run --rm --network none --entrypoint sh opus-sync:test -ec '
+            python -m pip check
+            ruff check .
+            ruff format --check .
+            mypy opus/ opus_sync.py authorize.py
+          '
+      - name: Test without external services
+        run: docker run --rm --network none opus-sync:test
+      - name: Exercise the runtime image
+        run: |
+          docker build -t opus-sync:runtime .
+          docker run --rm --network none opus-sync:runtime --demo --report /tmp/opus.html
