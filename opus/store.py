@@ -140,7 +140,10 @@ class Store:
         self.db.execute("DELETE FROM appends WHERE playlist_id=?", (playlist_id,))
 
     def record(self, summary: dict) -> None:
-        self.db.execute("DELETE FROM cooldowns WHERE until_epoch < unixepoch()")
+        # Use the same clock as Catalog so replays don't expire their own cooldowns.
+        self.db.execute(
+            "DELETE FROM cooldowns WHERE until_epoch <= unixepoch(?)", (summary.get("started"),)
+        )
         self.db.execute("INSERT INTO runs (summary) VALUES (?)", (json.dumps(summary),))
         self.db.execute("DELETE FROM runs WHERE id <= (SELECT MAX(id)-100 FROM runs)")
         self.db.commit()

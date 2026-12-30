@@ -4,7 +4,7 @@
 
 An **airplay** is one artist, title and broadcast time reported by LRT. A **song key** is the lowercase artist and title pair used by the original SQLite cache. A **recording** is a Spotify track URI. Two credits can refer to the same recording. An **entry** is an occurrence at a position in a playlist. Deleting the wrong occurrence matters when the same URI appears twice.
 
-The **window** covers up to 72 elapsed hours of LRT history. The station can return less history. A **snapshot** pairs the Spotify revision with the entry positions, dates and URIs read for that revision. A **plan** lists the additions and specific occurrences to remove from that snapshot. A **verified** playlist has either the expected revision on a run without changes, or the expected revision and track sequence after edits.
+The **window** covers up to 72 elapsed hours of LRT history. The station can return less history. A **snapshot** pairs the Spotify revision with the entry positions, dates and URIs read for that revision. A **plan** lists the additions and specific occurrences to remove from that snapshot. A **verified** playlist has either the expected revision on a run without changes, or a stable new read revision with the exact planned track order and retained entry positions and dates after edits.
 
 ## Architecture
 
@@ -38,11 +38,11 @@ Python 3.13 fits the existing DietPi Docker job, Spotipy login flow and SQLite v
 | Spotify returns 429 | Persist a retry deadline, falling back to 60 seconds plus a one second margin. | Let the timer try after that deadline. |
 | Connection failure, timeout or transient server error | Retry a read at most twice, with 1 and 2 second delays. | Check the history if the next timer also fails. |
 | Revision changes during initial pagination | Throw away the mixed pages and read once more from the start. | If the second read fails, wait for edits to settle. |
-| Spotify acknowledges a change but returns a different revision or track sequence | Retry verification reads after 2, 8 and 20 seconds. Never repeat the write. | If still inconsistent, inspect the playlist before another run. |
+| After a write, Spotify still shows the old revision, changing pages or a different sequence | Retry verification reads after 2, 8 and 20 seconds. Never repeat the write. | If still inconsistent, inspect the playlist before another run. |
 | Ambiguous append | Save intent before sending the batch. Force a fresh item read on the next run. Block if a changed revision still hides a requested addition. | Review the URI in Spotify. Resolve availability or suppress a bad match through an override. |
 | Failure during writes | End the run. Checkpoint each verified playlist. | Inspect the playlist and the verified list in history. The next run computes the remaining work. |
 
-Writes are grouped into batches of at most 100. The job checks the revision before each batch. When a plan needs both additions and removals, it checks the resulting sequence and positions before cleanup. It deletes high positions first, passes the snapshot ID and reads the final result back. A database lock prevents two instances using the same volume from planning concurrently.
+Writes are grouped into batches of at most 100. The job checks the revision before each batch and reads all pages after every write. Spotify's write receipt and subsequent read revision can differ. The read revision must advance and stay stable across pagination, the full URI sequence must match, and retained entries must have their expected positions and dates. Only then can that observed revision be used for the next edit. It deletes high positions first, passes the snapshot ID and reads the final result back. A database lock prevents two instances using the same volume from planning concurrently.
 
 There is no transaction spanning Spotify playlists. An external edit can land between a revision check and an append. A verification failure can therefore leave a partial update. The job never automatically resends a failed mutation within the same run. Unrecognized page layouts fail closed. An unavailable item with no URI cannot be identified until Spotify exposes it.
 

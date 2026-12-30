@@ -1,7 +1,9 @@
 """Plan changes without network calls, then apply them to a specific Spotify revision."""
 
+import logging
 import re
 import time
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -147,12 +149,12 @@ def read_snapshot(
     playlist_id: str,
     *,
     cached: Snapshot | None = None,
-    expected_revision: str | None = None,
+    previous_revision: str | None = None,
 ) -> Snapshot:
     """Reuse only an exact revision. Count every row when checking page continuity."""
     revision = _revision(sp.playlist(playlist_id, fields="snapshot_id"))
-    if expected_revision is not None and revision != expected_revision:
-        raise RevisionChanged("Spotify has not returned the expected playlist revision")
+    if revision == previous_revision:
+        raise RevisionChanged("Spotify still reports the pre-write revision")
     if cached and cached.playlist_id == playlist_id and cached.snapshot_id == revision:
         return cached
 
@@ -191,20 +193,34 @@ def read_snapshot(
     return Snapshot(playlist_id, revision, tuple(entries))
 
 
-def _verify(sp: PlaylistClient, pid: str, revision: str, expected: tuple[str, ...]) -> Snapshot:
-    # Spotify can acknowledge a write while reads still return the previous revision
-    # or its items. Retry only GETs. Never accept a different revision or track order.
+def _verify(
+    sp: PlaylistClient,
+    before: Snapshot,
+    acknowledged: str,
+    retained: tuple[Entry, ...],
+    additions: tuple[str, ...] = (),
+) -> Snapshot:
+    """Verify one batch by reading a complete, stable snapshot after the change."""
+    expected = tuple(e.uri for e in retained) + additions
     for delay in (0, 2, 8, 20):
         if delay:
             time.sleep(delay)
         try:
-            after = read_snapshot(sp, pid, expected_revision=revision)
+            after = read_snapshot(sp, before.playlist_id, previous_revision=before.snapshot_id)
         except RevisionChanged:
-            mismatch = "revision mismatch"
+            mismatch = "no stable new revision"
             continue
-        if tuple(e.uri for e in after.entries) == expected:
-            return after
-        mismatch = f"expected {len(expected)} tracks in order, received {len(after.entries)}"
+        if tuple(e.uri for e in after.entries) != expected:
+            mismatch = f"expected {len(expected)} tracks in order, received {len(after.entries)}"
+            continue
+        if after.entries[: len(retained)] != retained:
+            raise PlaylistError("Spotify positions changed during update. Cleanup cancelled.")
+        if after.snapshot_id != acknowledged:
+            logging.getLogger(__name__).info(
+                "Write and read revisions differ. Verified all %d tracks on a stable revision.",
+                len(expected),
+            )
+        return after
     raise PlaylistError(f"Spotify playlist verification failed ({mismatch}). Replan from a fresh read.")
 
 
@@ -214,34 +230,33 @@ def apply_plan(
     *,
     before_append: Callable[[str, str, tuple[str, ...]], None] | None = None,
 ) -> Snapshot:
-    """Never replay writes on failure. A new snapshot can reconcile partial progress."""
-    before = plan.before
-    if not plan.changed:
-        return before
-    pid, revision = before.playlist_id, before.snapshot_id
+    """Use the verified GET revision for every following write. Never replay mutations."""
+    current = plan.before
+    pid = current.playlist_id
     for additions in batched(plan.additions, 100, strict=False):
-        _check_revision(sp, pid, revision)
+        _check_revision(sp, pid, current.snapshot_id)
         if before_append:
-            before_append(pid, revision, additions)
-        revision = _revision(sp.playlist_add_items(pid, list(additions)))
+            before_append(pid, current.snapshot_id, additions)
+        receipt = _revision(sp.playlist_add_items(pid, list(additions)))
+        current = _verify(sp, current, receipt, current.entries, additions)
 
-    # Append has no conditional revision parameter. Before deleting, ensure a
-    # concurrent edit or unacknowledged addition hasn't invalidated positions.
-    if plan.additions and plan.removals:
-        current = _verify(sp, pid, revision, tuple(e.uri for e in before.entries) + plan.additions)
-        if current.entries[: len(before.entries)] != before.entries:
-            raise PlaylistError("Spotify positions changed after append. Cleanup cancelled.")
-
+    # Deleting high positions first keeps subsequent batches' offsets valid.
     for batch in batched(plan.removals, 100, strict=False):
         positions: dict[str, list[int]] = {}
         for entry in reversed(batch):
             positions.setdefault(entry.uri, []).append(entry.position)
         payload = [{"uri": uri, "positions": offsets} for uri, offsets in positions.items()]
-        _check_revision(sp, pid, revision)
-        revision = _revision(
-            sp.playlist_remove_specific_occurrences_of_items(pid, payload, snapshot_id=revision)
+        removed = sorted(e.position for e in batch)
+        retained = tuple(
+            Entry(e.position - bisect_left(removed, e.position), e.added_at, e.uri)
+            for e in current.entries
+            if e not in batch
         )
-
-    removed = set(plan.removals)
-    retained = tuple(e.uri for e in before.entries if e not in removed)
-    return _verify(sp, pid, revision, retained + plan.additions)
+        _check_revision(sp, pid, current.snapshot_id)
+        receipt = _revision(
+            sp.playlist_remove_specific_occurrences_of_items(
+                pid, payload, snapshot_id=current.snapshot_id
+            )
+        )
+        current = _verify(sp, current, receipt, retained)
+    return current
