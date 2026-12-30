@@ -1,0 +1,26 @@
+[Unit]
+Description=Opus read-only LAN dashboard
+Requires=docker.service
+Wants=network-online.target opus-dashboard-schedule.service opus-dashboard-schedule.timer
+After=network-online.target docker.service opus-dashboard-schedule.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/opus-dashboard
+ExecStart=/usr/bin/docker run --rm --name opus-dashboard \
+    --network host --user 65534:65534 --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --pids-limit 64 --memory 96m \
+    --mount type=volume,source=opus_cache,target=/data,readonly \
+    --mount type=bind,source=/dev/null,target=/data/.token-cache,readonly \
+    --mount type=bind,source=/run/opus-dashboard,target=/schedule,readonly \
+    --mount type=bind,source=/opt/opus-dashboard,target=/app,readonly \
+    --workdir /app python:3.13-slim python -B -u -m opus.dashboard_http \
+    --listen ${OPUS_LISTEN} --port ${OPUS_PORT}
+ExecStop=-/usr/bin/docker stop -t 5 opus-dashboard
+TimeoutStopSec=15
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

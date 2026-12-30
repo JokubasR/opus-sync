@@ -1,0 +1,24 @@
+#!/bin/sh
+# Run as a systemd one-shot. The dashboard reads this directory through a read-only mount.
+set -eu
+PATH=/usr/bin:/bin
+export PATH
+umask 077
+directory=/run/opus-dashboard
+timer=$(/usr/bin/systemctl show -p ActiveState --value opus-spotify-sync.timer)
+job=$(/usr/bin/systemctl show -p ActiveState --value opus-spotify-sync.service)
+timers=$(/usr/bin/systemctl list-timers --all --no-pager --no-legend --output=json opus-spotify-sync.timer)
+
+temporary=$(mktemp "$directory/.schedule.XXXXXXXX")
+trap 'rm -f "$temporary"' 0
+trap 'exit 1' HUP INT TERM
+printf '%s\n' "$timers" | jq -ce --arg timer "$timer" --arg job "$job" --argjson checked "$(date +%s)" '
+    {
+        checked: $checked,
+        timer: $timer,
+        job: $job,
+        next_us: (map(select(.unit == "opus-spotify-sync.timer")) | .[0].next)
+    }
+' > "$temporary"
+chmod 0644 "$temporary"
+mv -f "$temporary" "$directory/schedule.json"

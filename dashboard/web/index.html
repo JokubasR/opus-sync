@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#142f28" />
+    <title>Opus · Playlist sync</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23142f28'/%3E%3Cpath d='M8 18v5m6-11v16m6-20v24m6-18v12m6-8v4' stroke='%23e4fa8c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap top">
+        <a class="brand" href="#overview" aria-label="Opus overview">
+          <svg width="35" height="32" viewBox="0 0 36 32" aria-hidden="true">
+            <path
+              d="M3 13v6M10 8v16M17 3v26M24 9v14M31 13v6"
+              stroke="currentColor"
+              stroke-width="4"
+              stroke-linecap="round"
+            /></svg
+          >OPUS
+        </a>
+        <nav aria-label="Dashboard">
+          <a href="#overview" id="overview-link" aria-current="page">Overview</a>
+          <a href="#history" id="history-link">Run history</a>
+        </nav>
+        <div class="update">
+          <span id="checked" aria-live="polite">Connecting…</span>
+          <button id="refresh" title="Refresh dashboard" aria-label="Refresh dashboard">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 14.7 2M19 16a8 8 0 0 1-14.7-2" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="title">
+        <div class="heading">
+          <h1 id="page-title">Sync overview</h1>
+          <span id="health" class="pill waiting" role="status">Connecting</span>
+        </div>
+        <span class="route">LRT Opus <span aria-hidden="true">→</span> Spotify <i></i> DietPi</span>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <section id="health-summary" aria-label="Live sync totals over 24 hours" hidden></section>
+      <div id="overview">
+        <section class="cards" aria-label="Playlist counts and schedule">
+          <article>
+            <div class="cover orange" aria-hidden="true">
+              <svg viewBox="0 0 56 56">
+                <defs>
+                  <pattern
+                    id="bands"
+                    width="5"
+                    height="5"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(32)"
+                  >
+                    <path d="M1 0v5" stroke="#592610" stroke-width="2" />
+                  </pattern>
+                </defs>
+                <circle cx="31" cy="33" r="29" fill="url(#bands)" />
+                <circle cx="31" cy="33" r="13" fill="#ffb16e" />
+                <circle cx="31" cy="33" r="4" fill="#3c2616" />
+              </svg>
+            </div>
+            <h2>Main playlist</h2>
+            <strong id="main-count">—</strong>
+            <div id="main-detail" class="note">Loading counts</div>
+          </article>
+          <article>
+            <div class="cover lime" aria-hidden="true">
+              <svg viewBox="0 0 56 56">
+                <path
+                  id="waves"
+                  stroke="#24412b"
+                  fill="none"
+                  stroke-width="2.1"
+                  d="M-5 29Q5 -9 15 11T35 12T61 4"
+                />
+              </svg>
+            </div>
+            <h2>Drum &amp; bass</h2>
+            <strong id="dnb-count">—</strong>
+            <div id="dnb-detail" class="note">Loading counts</div>
+          </article>
+          <article>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 4v6h6M4 10a8.6 8.6 0 1 1 .5 6M12 7v5l3 2" />
+            </svg>
+            <h2>Last sync</h2>
+            <strong id="last">—</strong>
+            <div id="last-detail" class="note">Waiting for history</div>
+          </article>
+          <article>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 6v6l4 2" />
+            </svg>
+            <h2>Next sync</h2>
+            <strong id="next">—</strong>
+            <div id="next-detail" class="note">Reading timer</div>
+          </article>
+        </section>
+        <section class="panel" aria-label="Sync performance">
+          <div class="plot">
+            <div class="plot-head">
+              <div class="metric-controls" role="group" aria-label="Metric">
+                <button type="button" data-metric="rate" aria-pressed="true">Match rate</button>
+                <button type="button" data-metric="calls" aria-pressed="false">API calls</button>
+                <button type="button" data-metric="duration" aria-pressed="false">Duration</button>
+              </div>
+              <div class="period" role="group" aria-label="Time range">
+                <button data-period="6" aria-pressed="false">6h</button>
+                <button data-period="24" aria-pressed="true">24h</button>
+                <button data-period="0" aria-pressed="false">All</button>
+              </div>
+            </div>
+            <div class="readout"><strong id="measurement">—</strong><span id="measure-note"></span></div>
+            <div
+              class="graph"
+              id="graph"
+              tabindex="0"
+              aria-label="Run trend. Use arrow keys to inspect data."
+            >
+              <svg id="trend" role="img"></svg>
+              <div id="tip" hidden></div>
+              <div id="no-points" hidden>No syncs in this period</div>
+            </div>
+          </div>
+          <aside>
+            <div class="split">
+              <h2>Latest run</h2>
+              <span id="outcome"></span>
+            </div>
+            <dl id="facts"></dl>
+          </aside>
+        </section>
+      </div>
+      <section id="activity">
+        <div class="split bar">
+          <h2 id="activity-title">Recent runs</h2>
+          <a href="#history" id="all-runs">View all <span aria-hidden="true">↗</span></a>
+          <div id="filters" hidden role="group" aria-label="Filter run history">
+            <button data-filter="live" aria-pressed="true">Syncs</button>
+            <button data-filter="issues" aria-pressed="false">Issues</button>
+            <button data-filter="preview" aria-pressed="false">Previews</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Started · Vilnius</th>
+                <th>Status</th>
+                <th>Matched</th>
+                <th>Main</th>
+                <th>DnB</th>
+                <th>API calls</th>
+                <th>Duration</th>
+                <th aria-label="Details"></th>
+              </tr>
+            </thead>
+            <tbody id="records"></tbody>
+          </table>
+          <p class="empty" id="empty">Loading recent runs…</p>
+        </div>
+        <div id="pager" hidden>
+          <span id="range"></span><button id="prev">Previous</button><button id="more">Next</button>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <span id="timer">Checking schedule</span>
+      <span>Vilnius time <i></i> Refreshes every 30s</span>
+    </footer>
+  </body>
+</html>

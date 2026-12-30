@@ -1,0 +1,16 @@
+[Unit]
+Description=Publish the Opus sync timer status to the LAN dashboard
+
+[Service]
+Type=oneshot
+RuntimeDirectory=opus-dashboard
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/opt/opus-dashboard/dashboard/collect-schedule
+TimeoutStartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
