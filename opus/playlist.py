@@ -202,7 +202,9 @@ def _verify(
 ) -> Snapshot:
     """Verify one batch by reading a complete, stable snapshot after the change."""
     expected = tuple(e.uri for e in retained) + additions
-    for delay in (0, 2, 8, 20):
+    # Playlist metadata can lag the mutation by over 30 s. Poll only the
+    # revision until it advances. Bound the total sleep to 105 s per batch.
+    for delay in (0, 2, 8, 20, 20, 25, 30):
         if delay:
             time.sleep(delay)
         try:
