@@ -18,6 +18,7 @@ from spotipy.exceptions import SpotifyException, SpotifyOauthError
 
 from opus.catalog import load_overrides
 from opus.feed import fetch_opus
+from opus.reviews import approved
 from opus.spotify import get_spotify
 from opus.store import history, open_store
 from opus.sync import Result, Targets, run
@@ -44,7 +45,12 @@ def live(path: Path, cache: Path, *, dry_run: bool, allow_large: bool, retry_mis
     with open_store(path) as store:
         start = datetime.now(UTC)
         try:
-            overrides = load_overrides(cache / "overrides.json")
+            # A missing configured review DB must not silently withdraw approvals.
+            review_db = os.getenv("OPUS_REVIEW_DB")
+            overrides: dict[str, str | None] = {}
+            if review_db:
+                overrides.update(approved(Path(review_db)))
+            overrides.update(load_overrides(cache / "overrides.json"))
             client = get_spotify(cache / ".token-cache")
             records = fetch_opus()
             if os.getenv("CLEAR_DNB_CACHE", "").lower() in {"1", "true", "yes"}:

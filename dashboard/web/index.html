@@ -58,6 +58,24 @@
       <section id="unmatched" aria-label="Unmatched songs" hidden>
         <p id="song-date" class="note">Loading the latest successful sync…</p>
         <div id="song-summary" class="summary" hidden></div>
+        <div id="review" hidden>
+          <div class="split review-header">
+            <div>
+              <h2>Match review</h2>
+              <p id="review-state" class="note"></p>
+            </div>
+            <a id="review-admin" class="action primary" hidden>Open secure review ↗</a>
+            <div id="operator" hidden></div>
+          </div>
+          <div id="queues" role="group" aria-label="Song review">
+            <button data-queue="all" aria-pressed="true">All songs</button>
+            <button data-queue="pending" aria-pressed="false">To review <b id="pending-count"></b></button>
+            <button data-queue="approved" aria-pressed="false">Approved <b id="approved-count"></b></button>
+            <button data-queue="rejected" aria-pressed="false">Rejected <b id="rejected-count"></b></button>
+          </div>
+          <p class="note" id="review-help">Approved matches apply on the next sync.</p>
+          <p id="review-notice" role="status" hidden></p>
+        </div>
         <div id="song-tools" class="split bar" hidden>
           <h2 id="song-count" aria-live="polite"></h2>
           <div class="song-filters">
@@ -71,6 +89,20 @@
               <option value="">All reasons</option>
             </select>
           </div>
+        </div>
+        <div id="review-table" class="table-wrap" hidden>
+          <table aria-label="Spotify match review">
+            <thead>
+              <tr>
+                <th>LRT Opus</th>
+                <th>Spotify recording</th>
+                <th>Suggestion source</th>
+                <th id="review-action">Decision</th>
+              </tr>
+            </thead>
+            <tbody id="candidates"></tbody>
+          </table>
+          <p class="empty" id="review-empty" hidden></p>
         </div>
         <div id="song-table" class="table-wrap" hidden>
           <table aria-label="Songs by most recent airplay">

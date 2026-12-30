@@ -114,7 +114,7 @@ function exposure() {
   text(
     'timer',
     { active: 'Timer active', stopped: 'Timer stopped', unknown: 'Timer unknown' }[data.timer] +
-      ' · Read-only',
+      (operatorToken ? ' · Review unlocked' : ' · Read-only'),
   );
 }
 function deltas(node, plan) {
@@ -356,11 +356,186 @@ const reasons = {
   ignored: 'Skipped by rule',
 };
 const fold = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+const queueLabels = { pending: 'To review', approved: 'Approved', rejected: 'Rejected' };
+const methods = { history: 'Opus history', local: 'Local rules', openai: 'OpenAI', search: 'Search' };
+const reviewKey = (song) => JSON.stringify([song.artist.toLowerCase(), song.title.toLowerCase()]);
+const secureReview = () => location.protocol === 'https:' && data?.review?.admin === true;
+let queue = null,
+  operatorToken = '',
+  lockingTimer,
+  saving = false,
+  refreshQueued = false;
+
+function reviewNotice(message, error = false) {
+  const notice = byId('review-notice');
+  notice.hidden = !message;
+  notice.className = error ? 'error' : 'healthy';
+  notice.textContent = message;
+}
+
+function setOperator(token) {
+  clearTimeout(lockingTimer);
+  operatorToken = token;
+  if (token) lockingTimer = setTimeout(() => setOperator(''), 15 * 60 * 1000);
+  byId('operator').replaceChildren();
+  reviewNotice('');
+  if (data) render();
+}
+
+async function submitReview(candidate, decision) {
+  if (!secureReview() || saving || offline) return;
+  const input = byId('operator-token');
+  const token = candidate ? operatorToken : input.value.trim();
+  if (!token) return input?.focus();
+  if (input) input.value = '';
+  saving = true;
+  document.querySelectorAll('#operator button, #candidates button').forEach((b) => (b.disabled = true));
+  reviewNotice(candidate ? 'Saving decision…' : 'Checking token…');
+  try {
+    const body = candidate ? { id: candidate.id, version: candidate.version, decision } : {};
+    const response = await fetch(candidate ? '/decision' : '/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify(body),
+    });
+    if (response.status === 401) {
+      setOperator('');
+      reviewNotice('Token rejected. Enter the review token again.', true);
+    } else if (response.status === 409) {
+      reviewNotice('This suggestion changed. Review the refreshed list before deciding.', true);
+    } else if (response.status === 200) {
+      setOperator(token);
+      if (candidate) {
+        const action = decision === 'pending' ? 'Decision undone' : queueLabels[decision];
+        reviewNotice(action + ' · ' + candidate.artist + ' — ' + candidate.title);
+      }
+    } else {
+      reviewNotice('Review unavailable. Refresh before trying again.', true);
+    }
+  } catch {
+    reviewNotice('Could not confirm the response. Check the latest list before trying again.', true);
+  } finally {
+    await refresh();
+    saving = false;
+    document.querySelectorAll('#operator button, #candidates button').forEach((b) => (b.disabled = false));
+  }
+}
+
+function reviewHeader(review) {
+  const admin = byId('review-admin');
+  const operator = byId('operator');
+  byId('review').hidden = !review;
+  if (!review) {
+    queue = null;
+    return;
+  }
+  const states = {
+    ready: 'Suggestions updated',
+    waiting: 'Waiting for suggestions',
+    error: 'Suggestion check failed',
+    limited: 'Suggestion limit reached',
+  };
+  const ai = { ready: 'ready', waiting: 'waiting', error: 'unavailable', limited: 'limited', off: 'off' };
+  const updated = review.updated ? ' · ' + day(review.updated) + ' at ' + stamp(review.updated) : '';
+  text('review-state', states[review.state] + updated + ' · OpenAI ' + ai[review.ai]);
+  operator.hidden = !secureReview();
+  admin.hidden = true;
+  if (!secureReview()) {
+    const url = new URL(review.admin_url || '/', location.origin);
+    if (url.protocol === 'https:' && url.hostname === location.hostname && review.admin_url) {
+      admin.href = url.origin + '/#unmatched';
+      admin.hidden = false;
+    }
+  } else if (!operator.children.length) {
+    if (operatorToken) {
+      make(operator, 'span', 'Review unlocked', 'pill healthy');
+      make(operator, 'button', 'Lock', 'action').onclick = () => setOperator('');
+    } else {
+      const input = make(operator, 'input');
+      input.type = 'password';
+      input.id = 'operator-token';
+      input.placeholder = 'Review token';
+      input.setAttribute('aria-label', input.placeholder);
+      input.autocomplete = 'off';
+      input.onkeydown = (event) => {
+        if (event.key === 'Enter') submitReview();
+      };
+      make(operator, 'button', 'Unlock', 'action primary').onclick = () => submitReview();
+    }
+  }
+  const candidates = review.candidates;
+  if (!queue) queue = secureReview() && candidates.some((c) => c.decision === 'pending') ? 'pending' : 'all';
+  for (const key of Object.keys(queueLabels)) {
+    text(key + '-count', number(candidates.filter((c) => c.decision === key).length));
+  }
+  document.querySelectorAll('[data-queue]').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.dataset.queue === queue));
+  });
+}
+
+function reviewList(terms) {
+  const rows = byId('candidates');
+  rows.replaceChildren();
+  const canDecide = secureReview() && !!operatorToken;
+  text('review-action', canDecide ? 'Action' : 'Decision');
+  const items = data.review.candidates.filter((c) => c.decision === queue);
+  const matches = items.filter((c) => {
+    const credit = fold(
+      [c.artist, c.title, c.track_artist, c.track_title, c.proposed_artist, c.proposed_title].join(' '),
+    );
+    return terms.every((part) => credit.includes(part));
+  });
+  const prefix = matches.length === items.length ? '' : number(matches.length) + ' of ';
+  text('song-count', prefix + number(items.length) + (items.length === 1 ? ' suggestion' : ' suggestions'));
+  byId('review-empty').hidden = !!matches.length;
+  text('review-empty', items.length ? 'No suggestions match this search.' : 'No suggestions in this view.');
+  for (const c of matches) {
+    const row = make(rows, 'tr');
+    const station = make(row, 'td');
+    make(station, 'strong', c.title);
+    make(station, 'span', c.artist);
+    const spotify = make(row, 'td');
+    const track = make(spotify, 'a', c.track_title + ' ↗');
+    track.href = 'https://open.spotify.com/track/' + encodeURIComponent(c.track_id);
+    track.target = '_blank';
+    track.rel = 'noopener noreferrer';
+    track.setAttribute('aria-label', 'Open ' + c.track_title + ' by ' + c.track_artist + ' on Spotify');
+    make(spotify, 'span', c.track_artist);
+    const source = make(row, 'td');
+    source.title = c.proposed_artist + ' — ' + c.proposed_title;
+    make(source, 'span', methods[c.method], 'pill ' + (c.method === 'openai' ? 'preview' : 'waiting'));
+    const actions = make(make(row, 'td'), 'div', undefined, 'actions');
+    if (!canDecide) {
+      make(actions, 'span', queueLabels[c.decision]);
+      continue;
+    }
+    const action = (label, decision, style = '') => {
+      const button = make(actions, 'button', label, 'action ' + style);
+      button.disabled = saving;
+      button.dataset.decision = decision;
+      button.onclick = () => submitReview(c, decision);
+    };
+    if (c.decision === 'pending') {
+      action('Approve', 'approved', 'primary');
+      action('Reject', 'rejected');
+    } else action('Undo', 'pending');
+  }
+}
+
 function songList() {
   const snapshot = data?.unmatched;
+  const reviewing = queue && queue !== 'all';
+  byId('song-tools').hidden = !reviewing && !snapshot?.songs.length;
+  byId('song-reason').hidden = !!reviewing;
+  byId('song-table').hidden = !!reviewing || !snapshot;
+  byId('review-table').hidden = !reviewing;
+  const terms = fold(byId('song-search').value).trim().split(/\s+/);
+  if (reviewing) return reviewList(terms);
   if (!snapshot) return;
   const reason = byId('song-reason').value;
-  const terms = fold(byId('song-search').value).trim().split(/\s+/);
   const songs = snapshot.songs.filter((song) => {
     if (reason && song.source !== reason) return false;
     const credit = fold(song.artist + ' ' + song.title);
@@ -373,6 +548,7 @@ function songList() {
   byId('song-empty').hidden = !!songs.length;
   text('song-empty', total ? 'No songs match these filters.' : 'All songs matched.');
   const rows = byId('songs');
+  const candidates = new Map((data.review?.candidates || []).map((c) => [reviewKey(c), c]));
   rows.replaceChildren();
   for (const song of songs) {
     const row = make(rows, 'tr');
@@ -385,7 +561,17 @@ function songList() {
       song.source === 'ignored' ? 'waiting' : song.source === 'unverified' ? 'warning' : 'preview';
     const badge = make(make(row, 'td'), 'span', reasons[song.source], 'pill ' + color);
     if (song.source === 'cached miss') badge.title = 'An earlier search today found no verified match.';
-    const link = make(make(row, 'td'), 'a', 'Spotify ↗');
+    const links = make(row, 'td');
+    const candidate = candidates.get(reviewKey(song));
+    if (candidate) {
+      const button = make(links, 'button', queueLabels[candidate.decision], 'suggestion');
+      button.onclick = () => {
+        byId('song-search').value = song.artist + ' ' + song.title;
+        selectQueue(candidate.decision);
+        byId('review').scrollIntoView();
+      };
+    }
+    const link = make(links, 'a', 'Spotify ↗');
     link.href = 'https://open.spotify.com/search/' + encodeURIComponent(song.artist + ' ' + song.title);
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
@@ -394,11 +580,11 @@ function songList() {
 }
 function unmatched() {
   const snapshot = data.unmatched;
-  byId('song-summary').hidden = byId('song-table').hidden = !snapshot;
-  byId('song-tools').hidden = !snapshot?.songs.length;
+  reviewHeader(data.review);
+  byId('song-summary').hidden = !snapshot;
   if (!snapshot) {
     text('song-date', 'Song details are unavailable for the latest successful sync.');
-    return;
+    return songList();
   }
   text(
     'song-date',
@@ -524,7 +710,10 @@ function render() {
   historyTable();
 }
 async function refresh() {
-  if (fetching) return;
+  if (fetching) {
+    refreshQueued = true;
+    return;
+  }
   fetching = true;
   const ctrl = new AbortController();
   const timeout = setTimeout(() => ctrl.abort(), 8000);
@@ -538,7 +727,8 @@ async function refresh() {
       !data ||
       data.runs[0]?.started !== update.runs[0]?.started ||
       data.runs.length !== update.runs.length ||
-      data.unmatched?.started !== update.unmatched?.started;
+      data.unmatched?.started !== update.unmatched?.started ||
+      JSON.stringify(data.review) !== JSON.stringify(update.review);
     data = update;
     received = performance.now();
     offline = false;
@@ -571,6 +761,10 @@ async function refresh() {
     clearTimeout(timeout);
     byId('refresh').disabled = false;
     fetching = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      refresh();
+    }
   }
 }
 function controls(key, select) {
@@ -597,6 +791,13 @@ controls('filter', (value) => {
   expanded = null;
   if (data) historyTable();
 });
+function selectQueue(value) {
+  queue = value;
+  reviewNotice('');
+  unmatched();
+}
+controls('queue', selectQueue);
+window.addEventListener('pagehide', () => setOperator(''));
 byId('refresh').onclick = refresh;
 byId('song-search').oninput = songList;
 byId('song-reason').onchange = songList;

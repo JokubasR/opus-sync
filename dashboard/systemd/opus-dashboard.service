@@ -15,8 +15,9 @@ ExecStart=/usr/bin/docker run --rm --name opus-dashboard \
     --mount type=bind,source=/dev/null,target=/data/.token-cache,readonly \
     --mount type=bind,source=/run/opus-dashboard,target=/schedule,readonly \
     --mount type=bind,source=/opt/opus-dashboard,target=/app,readonly \
+    -v /var/lib/opus-reviews:/reviews:ro \
     --workdir /app python:3.13-slim python -B -u -m opus.dashboard_http \
-    --listen ${OPUS_LISTEN} --port ${OPUS_PORT}
+    --listen ${OPUS_LISTEN} --port ${OPUS_PORT} --review-db /reviews/review.sqlite3 --admin-port 8788
 ExecStop=-/usr/bin/docker stop -t 5 opus-dashboard
 TimeoutStopSec=15
 Restart=always

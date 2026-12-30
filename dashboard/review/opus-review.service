@@ -1,0 +1,15 @@
+[Unit]
+Description=Suggest Opus corrections after a successful sync
+Requires=docker.service
+After=docker.service opus-spotify-sync.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=10min
+ExecStart=/usr/bin/docker run --rm --name opus-review \
+    --user 0:65534 --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --pids-limit 64 --memory 220m --env-file /etc/opus-sync/openai.env \
+    --mount type=volume,source=opus_cache,target=/source,readonly \
+    --mount type=bind,source=/var/lib/opus-reviews,target=/reviews \
+    --entrypoint python opus-spotify-sync:latest -u -m opus.review_worker
+ExecStopPost=-/usr/bin/docker stop -t 5 opus-review

@@ -4,6 +4,8 @@ This one-shot job turns recent [LRT Opus airplay](https://www.lrt.lt/api/json/rd
 
 The optional [LAN dashboard](dashboard/README.md) shows sync health, the next scheduled run, verified playlist counts, unmatched songs and a history of recent changes. It runs separately from the sync and needs no Spotify credentials.
 
+The optional [review queue](dashboard/review/README.md) checks local spelling variants and can ask OpenAI to suggest corrections to LRT credits. Every suggestion needs a verified Spotify candidate and a human decision before the sync uses it. No API key is required for local suggestions.
+
 ## Try it offline
 
 Build the image and run a complete example without credentials. Open `reports/demo.html` to follow the same five fictional songs through three runs.
@@ -83,7 +85,7 @@ Exit status **0** means success, **1** means an operational failure and **2** me
 
 ### Correct a match
 
-Create `overrides.json` in the cache directory. Use a song's exact `key` from the JSON report and the correct track URI, or `null` to suppress it. Here is a fictional example.
+Use **Unmatched → To review** in the HTTPS dashboard to approve a suggestion, or create `overrides.json` in the cache directory. File overrides take precedence over dashboard decisions. Use a song's exact `key` from the JSON report and the correct track URI, or `null` to suppress it. Here is a fictional example.
 
 ```json
 {

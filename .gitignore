@@ -12,3 +12,4 @@ __pycache__/
 htmlcov/
 overrides.json
 reports/
+.opus-review/

@@ -1,0 +1,28 @@
+[Unit]
+Description=Opus LAN review dashboard over HTTPS
+Requires=docker.service
+Wants=network-online.target opus-dashboard-schedule.timer opus-dashboard-schedule.service
+After=network-online.target docker.service opus-dashboard-schedule.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/opus-dashboard
+ExecStart=/usr/bin/docker run --rm --name opus-review-admin \
+    --network host --user 65534:65534 --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --pids-limit 64 --memory 112m \
+    --mount type=volume,source=opus_cache,target=/data,readonly \
+    --mount type=bind,source=/dev/null,target=/data/.token-cache,readonly \
+    --mount type=bind,source=/run/opus-dashboard,target=/schedule,readonly \
+    --mount type=bind,source=/opt/opus-dashboard,target=/app,readonly \
+    --mount type=bind,source=/etc/opus-sync/admin,target=/admin,readonly \
+    --mount type=bind,source=/var/lib/opus-reviews,target=/reviews \
+    --workdir /app python:3.13-slim python -B -u -m opus.dashboard_http \
+    --listen ${OPUS_LISTEN} --port 8788 --admin-dir /admin --review-db /reviews/review.sqlite3
+ExecStop=-/usr/bin/docker stop -t 5 opus-review-admin
+TimeoutStopSec=15
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

@@ -6,6 +6,8 @@ Open `http://<DietPi IPv4>:8787/` from the same LAN. Select **Run history** to i
 
 Select **Unmatched** or click the unmatched count in **Latest run**. Search by artist or title and filter by reason. The list shows each station credit once, with its most recent airplay in Vilnius time. The Spotify link opens a search for that artist and title in a new tab.
 
+With the optional [review queue](review/README.md), **To review** compares LRT credits with Spotify recordings. Review decisions require a separate HTTPS page and a private reviewer token. The original HTTP dashboard remains read-only.
+
 | Reason | Meaning |
 | --- | --- |
 | Unverified results | Spotify returned candidates but none passed the recording checks. |
@@ -31,7 +33,7 @@ The host needs Docker, systemd with JSON timer output, jq, and the existing `opu
 
 ```sh
 sudo install -d -m 755 /opt/opus-dashboard/opus /opt/opus-dashboard/dashboard/web
-sudo install -m 644 opus/__init__.py opus/dashboard_*.py /opt/opus-dashboard/opus/
+sudo install -m 644 opus/__init__.py opus/dashboard_*.py opus/reviews.py /opt/opus-dashboard/opus/
 sudo install -m 644 dashboard/web/* /opt/opus-dashboard/dashboard/web/
 sudo install -m 755 dashboard/collect-schedule /opt/opus-dashboard/dashboard/
 sudo install -m 644 dashboard/systemd/* /etc/systemd/system/
@@ -44,7 +46,7 @@ For an update, copy the changed files again, run `sudo systemctl daemon-reload` 
 
 ## Access and maintenance
 
-This is an unauthenticated, read-only HTTP page for a trusted private network. Devices on the configured subnet can see run statistics and the station artist, title, airplay time and reason for each unmatched or skipped credit. Use the numeric IP and port directly. Keep the port off internet-facing proxies and router forwarding rules.
+This is an unauthenticated, read-only HTTP page for a trusted private network. Devices on the configured subnet can see run statistics, the station artist, title, airplay time and reason for each unmatched or skipped credit, plus suggested recordings and review decisions when enabled. Use the numeric IP and port directly. Keep both ports off internet-facing proxies and router forwarding rules.
 
 The HTTP process runs as an unprivileged user in a read-only container. It accepts only the configured IP as the Host header and checks the direct peer against the configured network. It serves three web assets and `/status.json`. The database is mounted read-only and the token file is masked. The container has no application configuration, Docker socket or systemd access. Only the small host-side timer collector reads systemd. It publishes the two unit states and next timer deadline to a temporary file in `/run` and replaces the previous snapshot atomically.
 

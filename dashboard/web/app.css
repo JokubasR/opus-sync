@@ -650,7 +650,8 @@ td .down {
   display: flex;
   gap: 8px;
 }
-.song-filters :is(input, select) {
+.song-filters :is(input, select),
+#operator-token {
   min-width: 0;
   padding: 9px 12px;
   border: 1px solid #cbd4c8;
@@ -688,6 +689,106 @@ td .down {
 }
 #songs a:hover {
   text-decoration: underline;
+}
+.review-header {
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 0 16px;
+}
+.review-header h2 {
+  font-size: 22px;
+  letter-spacing: -0.035em;
+}
+#queues,
+#operator,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#operator-token {
+  width: 205px;
+  padding-block: 8px;
+}
+#queues {
+  flex-wrap: wrap;
+}
+.action,
+#queues button,
+.suggestion {
+  background: white;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 550;
+  border: 1px solid #cbd4c8;
+  border-radius: 8px;
+}
+#queues button {
+  border-radius: 24px;
+}
+#queues b {
+  margin-left: 4px;
+  font-weight: 650;
+  color: #53675c;
+}
+#queues [aria-pressed='true'],
+.action.primary {
+  color: white;
+  background: var(--ink);
+  border-color: var(--ink);
+}
+#queues [aria-pressed='true'] b {
+  color: var(--lime);
+}
+.action.primary:not(:disabled):hover {
+  color: var(--lime);
+  background: #25513e;
+}
+#review-help {
+  margin-top: 12px;
+}
+#review-notice {
+  font-size: 14px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+#review:not([hidden]) + #song-tools {
+  margin-top: 18px;
+}
+.suggestion {
+  padding: 4px 8px;
+  font-size: 12px;
+  margin-right: 10px;
+}
+#review-action {
+  text-align: right;
+  padding-right: 22px;
+}
+#candidates td:nth-child(-n + 2) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 33%;
+}
+#candidates strong,
+#candidates a {
+  font-weight: 600;
+}
+#candidates a {
+  color: #166c4e;
+}
+#candidates a:hover {
+  text-decoration: underline;
+}
+#candidates td:nth-child(-n + 2) span {
+  display: block;
+  color: var(--muted);
+}
+.actions {
+  justify-content: flex-end;
+  color: var(--muted);
+  font-size: 13px;
 }
 footer {
   padding: 23px 0 45px;
@@ -827,6 +928,56 @@ footer span {
   #songs .pill {
     font-size: 11px;
   }
+  #operator-token {
+    font-size: 16px;
+  }
+  #review-admin {
+    text-align: center;
+  }
+  #queues button {
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+  #candidates tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 15px;
+    border-bottom: 1px solid var(--line);
+  }
+  #candidates td {
+    border: 0;
+    padding: 0;
+  }
+  #candidates td:nth-child(-n + 2) {
+    grid-column: 1/-1;
+    width: auto;
+    padding-left: 80px;
+    position: relative;
+  }
+  #candidates td:nth-child(-n + 2):before {
+    content: 'LRT Opus';
+    color: var(--muted);
+    font-size: 12px;
+    position: absolute;
+    left: 0;
+    top: 2px;
+  }
+  #candidates td:nth-child(2):before {
+    content: 'Spotify';
+  }
+  #candidates .action {
+    padding: 8px 10px;
+  }
+  #candidates .pill {
+    font-size: 11px;
+    padding-inline: 8px;
+  }
+  .suggestion {
+    display: block;
+    margin: 0 0 2px auto;
+  }
   .route {
     display: none;
   }
@@ -932,6 +1083,18 @@ footer span {
   }
   .song-filters {
     flex-direction: column;
+  }
+  #review-admin,
+  #operator {
+    width: 100%;
+    justify-content: space-between;
+  }
+  #operator-token {
+    flex: 1;
+  }
+  #queues {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
   }
   #song-search,
   #song-reason {
