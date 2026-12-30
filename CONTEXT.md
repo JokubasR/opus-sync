@@ -46,7 +46,7 @@ Writes are grouped into batches of at most 100. The job checks the revision befo
 
 There is no transaction spanning Spotify playlists. An external edit can land between a revision check and an append. A verification failure can therefore leave a partial update. The job never automatically resends a failed mutation within the same run. Unrecognized page layouts fail closed. An unavailable item with no URI cannot be identified until Spotify exposes it.
 
-The four existing lookup tables remain in place. Additive tables hold snapshots, the last 100 summaries, request cooldowns and outstanding appends. Existing positive matches are trusted, including any old mistakes. The report distinguishes cache hits, manual decisions, search ranks, rejected candidates and missing results. Its elapsed time measures sync processing, excluding the initial LRT fetch, login and report rendering.
+The four existing lookup tables remain in place. Additive tables hold snapshots, the last 100 summaries, request cooldowns and outstanding appends. The sync also stores daily search failure reasons and one unmatched song list, committed with the latest successful live summary. The dashboard checks the run ID and count before displaying that list. Existing positive matches are trusted, including any old mistakes. The report distinguishes cache hits, manual decisions, search ranks, rejected candidates and missing results. Its elapsed time measures sync processing, excluding the initial LRT fetch, login and report rendering.
 
 ## What to build next
 

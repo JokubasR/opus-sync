@@ -188,4 +188,20 @@ def run(
         raise
     finally:
         result.elapsed_ms = round((time.monotonic() - start) * 1000)
-        store.record(result.summary())
+        unmatched = None
+        if result.mode == "apply" and result.status in ("applied", "unchanged"):
+            # A cache hit describes how the lookup ran, not why the song was missed.
+            reasons = store.miss_reasons(catalog.day)
+            unmatched = [
+                {
+                    "artist": m.play.artist,
+                    "title": m.play.title,
+                    "played": m.play.played_at.isoformat(),
+                    "source": reasons.get(m.play.key, m.source)
+                    if m.source == "cached miss"
+                    else m.source,
+                }
+                for m in reversed(result.matches)
+                if not m.uri
+            ]
+        store.record(result.summary(), unmatched=unmatched)

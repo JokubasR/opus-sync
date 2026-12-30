@@ -46,6 +46,8 @@ button {
 }
 a:focus-visible,
 button:focus-visible,
+input:focus-visible,
+select:focus-visible,
 [tabindex]:focus-visible {
   outline: 3px solid #148c6c;
   outline-offset: 3px;
@@ -474,6 +476,13 @@ aside dt {
 aside dd {
   font-weight: 570;
 }
+aside a {
+  color: var(--lime);
+}
+aside a:hover {
+  color: white;
+  text-decoration: underline;
+}
 .bar {
   margin: 32px 0 15px;
   flex-wrap: wrap;
@@ -607,7 +616,7 @@ td .down {
   text-align: center;
   color: var(--muted);
 }
-#health-summary {
+.summary {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   background: #102e27;
@@ -617,7 +626,7 @@ td .down {
   color: #c5dace;
   font-size: 14px;
 }
-#health-summary strong {
+.summary strong {
   display: block;
   color: white;
   font-size: 30px;
@@ -625,11 +634,60 @@ td .down {
   letter-spacing: -0.035em;
   margin-top: 3px;
 }
-#health-summary div:nth-child(2) strong {
+.summary div:nth-child(2) strong {
   color: var(--lime);
 }
-#health-summary div:nth-child(3) strong {
+.summary div:nth-child(3) strong {
   color: #ffb390;
+}
+#song-date {
+  margin: -10px 0 16px;
+}
+#song-summary {
+  margin-bottom: 16px;
+}
+.song-filters {
+  display: flex;
+  gap: 8px;
+}
+.song-filters :is(input, select) {
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid #cbd4c8;
+  border-radius: 8px;
+  background-color: white;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+#song-search {
+  width: 260px;
+}
+#songs tr:hover {
+  background: #f7faf4;
+}
+#songs .song-title,
+#songs .song-artist {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 32%;
+}
+#songs .song-title {
+  font-weight: 600;
+}
+#songs .song-artist {
+  width: 25%;
+  color: var(--muted);
+}
+#songs a {
+  display: inline-block;
+  padding: 4px 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: #166c4e;
+}
+#songs a:hover {
+  text-decoration: underline;
 }
 footer {
   padding: 23px 0 45px;
@@ -712,13 +770,62 @@ footer span {
   }
 }
 @media (max-width: 740px) {
-  #health-summary {
+  .summary {
     grid-template-columns: repeat(2, 1fr);
     font-size: 12px;
     padding: 16px;
   }
-  #health-summary strong {
+  .summary strong {
     font-size: 24px;
+  }
+  .song-filters {
+    width: 100%;
+  }
+  #song-search {
+    flex: 1;
+    font-size: 16px;
+  }
+  #song-reason {
+    max-width: 50%;
+  }
+  #songs tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    padding: 14px 16px;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+  }
+  #songs tr:last-child {
+    border: 0;
+  }
+  #songs td {
+    padding: 0;
+    border: 0;
+    font-size: 13px;
+  }
+  #songs .song-title,
+  #songs .song-artist {
+    width: auto;
+    grid-column: 1;
+  }
+  #songs .song-title {
+    font-size: 14px;
+  }
+  #songs td:nth-child(3) {
+    grid-area: 1/2/3/3;
+    align-self: start;
+    text-align: right;
+  }
+  #songs td time span {
+    display: block;
+    margin: 0;
+  }
+  #songs td:nth-child(n + 4) {
+    margin-top: 6px;
+  }
+  #songs .pill {
+    font-size: 11px;
   }
   .route {
     display: none;
@@ -808,8 +915,29 @@ footer span {
     width: 26px;
   }
   .top {
-    gap: 17px;
-    height: 60px;
+    gap: 0;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    height: auto;
+  }
+  .top nav {
+    width: 100%;
+    order: 1;
+    justify-content: space-between;
+    height: 46px;
+  }
+  .update span {
+    display: inline;
+    font-size: 12px;
+  }
+  .song-filters {
+    flex-direction: column;
+  }
+  #song-search,
+  #song-reason {
+    width: 100%;
+    max-width: none;
+    flex: auto;
   }
   .title {
     margin: 24px 0 18px;
@@ -912,9 +1040,6 @@ footer span {
   }
 }
 @media (max-width: 390px) {
-  .top {
-    gap: 12px;
-  }
   nav {
     gap: 12px;
   }

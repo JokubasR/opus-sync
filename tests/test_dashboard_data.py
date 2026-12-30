@@ -71,7 +71,61 @@ def test_empty_history_and_expired_or_per_track_cooldowns(database):
         "INSERT INTO cooldowns VALUES ('spotify:track:secret', 4102444800), ('spotify', 1700000000)"
     )
     db.commit()
-    assert load_data(path) == {"runs": [], "pending": 0, "cooldown_until": None}
+    assert load_data(path) == {"runs": [], "pending": 0, "cooldown_until": None, "unmatched": None}
+
+
+SONG = {
+    "artist": "Žalia",
+    "title": "Wave (Night Remix)",
+    "played": "2026-12-29T14:45:00+02:00",
+    "source": "unverified",
+}
+
+
+def snapshot(db, songs):
+    db.execute("CREATE TABLE unmatched (run_id INTEGER PRIMARY KEY, songs TEXT NOT NULL)")
+    db.execute("INSERT INTO unmatched VALUES (1, ?)", (json.dumps(songs),))
+    db.commit()
+
+
+def test_unmatched_only_exports_latest_successful_live_snapshot(database):
+    path, db = database
+    insert(db, unique=741)
+    insert(db, mode="preview", status="preview")
+    insert(db, status="failed")
+    insert(db, status="blocked")
+    snapshot(db, [{**SONG, "uri": "secret", "debug": "secret"}])
+    data = load_data(path)
+    assert "secret" not in json.dumps(data)
+    assert data["unmatched"] == {
+        "started": "2026-12-29T13:00:00+00:00",
+        "unique": 741,
+        "matched": 740,
+        "songs": [{**SONG, "played": "2026-12-29T12:45:00+00:00"}],
+    }
+    # A successful run by an older sync image cannot inherit stale song details.
+    insert(db, status="unchanged", unique=741)
+    db.commit()
+    assert load_data(path)["unmatched"] is None
+
+
+@pytest.mark.parametrize(
+    "songs",
+    [
+        [],
+        [SONG, SONG],
+        [{"source": "unverified"}],
+        [{**SONG, "played": "2026-12-29T14:45:00"}],
+        [{**SONG, "artist": []}],
+        [{**SONG, "source": "secret"}],
+    ],
+)
+def test_invalid_song_details_hidden_without_losing_health(database, songs):
+    path, db = database
+    insert(db, unique=741)
+    snapshot(db, songs)
+    data = load_data(path)
+    assert data["unmatched"] is None and data["runs"][0]["status"] == "applied"
 
 
 def test_history_is_newest_first_bounded_and_includes_previews(database):

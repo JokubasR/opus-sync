@@ -2,7 +2,7 @@
 
 This one-shot job turns recent [LRT Opus airplay](https://www.lrt.lt/api/json/rds?station=opus) into a public Spotify playlist. An optional second playlist keeps up to 100 drum and bass selections. The job works with broadcast metadata and Spotify track IDs. It never downloads audio.
 
-The optional [LAN dashboard](dashboard/README.md) shows sync health, the next scheduled run, verified playlist counts and a history of recent changes. It runs separately from the sync and needs no Spotify credentials.
+The optional [LAN dashboard](dashboard/README.md) shows sync health, the next scheduled run, verified playlist counts, unmatched songs and a history of recent changes. It runs separately from the sync and needs no Spotify credentials.
 
 ## Try it offline
 

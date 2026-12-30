@@ -5,6 +5,7 @@ from datetime import timedelta
 import pytest
 import requests
 
+from opus.dashboard_data import load_data
 from opus.demo import DEMO_NOW, DEMO_RECORDS, DemoSpotify
 from opus.playlist import PlaylistError, read_snapshot
 from opus.store import history, open_store
@@ -35,6 +36,34 @@ def sync(spotify, database):
 
 def revisions(spotify):
     return [spotify.playlist(name)["snapshot_id"] for name in ("main", "dnb")]
+
+
+def test_unmatched_preserves_search_reason_across_cache_and_skips_previews(database, sync):
+    records = [*DEMO_RECORDS, {**DEMO_RECORDS[0], "song": "Other Band - Glass Viaduct"}]
+    sync(records=records, dry_run=True)
+    assert load_data(database)["unmatched"] is None
+    result = sync(records=records, overrides={"riverglass - copper lanterns": None})
+    assert result.summary()["sources"]["cached miss"] == 2
+    saved = load_data(database)["unmatched"]
+    assert saved["unique"] == 6 and saved["matched"] == 3
+    assert [(s["artist"], s["source"]) for s in saved["songs"]] == [
+        ("Other Band", "unverified"),
+        ("Riverglass", "ignored"),
+        ("Polar Loom", "no results"),
+    ]
+    sync(dry_run=True)
+    sync(records=[])
+    assert load_data(database)["unmatched"] == saved
+    sync(overrides={"polar loom - no catalogue entry": "spotify:track:Opus000000000000000001"})
+    assert load_data(database)["unmatched"]["songs"] == []
+
+
+def test_misses_from_legacy_cache_do_not_invent_reasons(database, sync):
+    with open_store(database) as store:
+        store.remember("polar loom - no catalogue entry", None, DEMO_NOW.date().isoformat())
+    sync()
+    [song] = load_data(database)["unmatched"]["songs"]
+    assert song["source"] == "cached miss"
 
 
 def test_preview_then_apply_then_repeat(spotify, database, sync):

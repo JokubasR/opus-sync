@@ -93,7 +93,7 @@ class Catalog:
                     uri = track["uri"]
                     source = "search"
                     break
-            self.store.remember(key, uri, self.day)
+            self.store.remember(key, uri, self.day, reason=source if uri is None else None)
         dnb = self._dnb(uri, track) if uri and self.classify else None
         return Match(play, uri, source, dnb, rank)
 

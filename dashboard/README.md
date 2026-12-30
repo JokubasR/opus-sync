@@ -2,6 +2,19 @@
 
 Open `http://<DietPi IPv4>:8787/` from the same LAN. Select **Run history** to inspect saved syncs, filter failures or see previews. Expand any run for its planned and verified changes. Hover over the chart or focus it and use the arrow keys to inspect a point.
 
+## Unmatched songs
+
+Select **Unmatched** or click the unmatched count in **Latest run**. Search by artist or title and filter by reason. The list shows each station credit once, with its most recent airplay in Vilnius time. The Spotify link opens a search for that artist and title in a new tab.
+
+| Reason | Meaning |
+| --- | --- |
+| Unverified results | Spotify returned candidates but none passed the recording checks. |
+| No results | The searches returned no candidates. |
+| Cached miss | A previous search failed and the original reason is unavailable. The next daily search will record the reason. |
+| Skipped by rule | A manual override explicitly excludes this credit. These songs have their own count. |
+
+Only the latest successful live sync publishes song details. A preview, failed run or blocked run leaves the previous list in place. The dashboard needs an updated sync image and one successful scheduled run to populate this view. Older summaries contain only counts. The match rate includes all unique songs in its denominator, including skipped credits.
+
 ## What the status means
 
 - **In sync** means the latest live job succeeded, its timer is active, the schedule is known and there are no outstanding appends or Spotify pauses. A successful dry run cannot hide a failed live job.
@@ -31,7 +44,7 @@ For an update, copy the changed files again, run `sudo systemctl daemon-reload` 
 
 ## Access and maintenance
 
-This is an unauthenticated, read-only HTTP page for a trusted private network. Devices on the configured subnet can see aggregated run details. Use the numeric IP and port directly. Keep the port off internet-facing proxies and router forwarding rules.
+This is an unauthenticated, read-only HTTP page for a trusted private network. Devices on the configured subnet can see run statistics and the station artist, title, airplay time and reason for each unmatched or skipped credit. Use the numeric IP and port directly. Keep the port off internet-facing proxies and router forwarding rules.
 
 The HTTP process runs as an unprivileged user in a read-only container. It accepts only the configured IP as the Host header and checks the direct peer against the configured network. It serves three web assets and `/status.json`. The database is mounted read-only and the token file is masked. The container has no application configuration, Docker socket or systemd access. Only the small host-side timer collector reads systemd. It publishes the two unit states and next timer deadline to a temporary file in `/run` and replaces the previous snapshot atomically.
 

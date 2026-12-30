@@ -15,10 +15,12 @@ from .playlist import Entry, Snapshot
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks (key TEXT PRIMARY KEY, uri TEXT);
 CREATE TABLE IF NOT EXISTS not_found (key TEXT PRIMARY KEY, last_search_date TEXT);
+CREATE TABLE IF NOT EXISTS miss_reasons (key TEXT PRIMARY KEY, day TEXT, reason TEXT);
 CREATE TABLE IF NOT EXISTS artist_genres (artist_id TEXT PRIMARY KEY, genres TEXT);
 CREATE TABLE IF NOT EXISTS track_dnb_status (uri TEXT PRIMARY KEY, is_dnb INTEGER, track_data TEXT);
 CREATE TABLE IF NOT EXISTS snapshots (playlist_id TEXT PRIMARY KEY, revision TEXT, entries TEXT);
 CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, summary TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS unmatched (run_id INTEGER PRIMARY KEY, songs TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cooldowns (name TEXT PRIMARY KEY, until_epoch INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS appends (
     playlist_id TEXT, uri TEXT, revision TEXT NOT NULL, PRIMARY KEY (playlist_id, uri)
@@ -55,12 +57,19 @@ class Store:
     def missed(self, key: str, day: str) -> bool:
         return self._value("SELECT last_search_date FROM not_found WHERE key=?", key) == day
 
-    def remember(self, key: str, uri: str | None, day: str) -> None:
+    def miss_reasons(self, day: str) -> dict[str, str]:
+        return dict(self.db.execute("SELECT key, reason FROM miss_reasons WHERE day=?", (day,)))
+
+    def remember(self, key: str, uri: str | None, day: str, *, reason: str | None = None) -> None:
         if uri:
             self.db.execute("INSERT OR REPLACE INTO tracks VALUES (?,?)", (key, uri))
             self.db.execute("DELETE FROM not_found WHERE key=?", (key,))
         else:
             self.db.execute("INSERT OR REPLACE INTO not_found VALUES (?,?)", (key, day))
+        if not uri and reason:
+            self.db.execute("INSERT OR REPLACE INTO miss_reasons VALUES (?,?,?)", (key, day, reason))
+        else:
+            self.db.execute("DELETE FROM miss_reasons WHERE key=?", (key,))
 
     def genres(self, artist_id: str) -> list[str] | None:
         data = self._value("SELECT genres FROM artist_genres WHERE artist_id=?", artist_id)
@@ -139,13 +148,21 @@ class Store:
     def clear_appends(self, playlist_id: str) -> None:
         self.db.execute("DELETE FROM appends WHERE playlist_id=?", (playlist_id,))
 
-    def record(self, summary: dict) -> None:
+    def record(self, summary: dict, *, unmatched: list[dict] | None = None) -> None:
         # Use the same clock as Catalog so replays don't expire their own cooldowns.
         self.db.execute(
             "DELETE FROM cooldowns WHERE until_epoch <= unixepoch(?)", (summary.get("started"),)
         )
-        self.db.execute("INSERT INTO runs (summary) VALUES (?)", (json.dumps(summary),))
+        self.db.execute("DELETE FROM miss_reasons WHERE day < date(?)", (summary.get("started"),))
+        run = self.db.execute("INSERT INTO runs (summary) VALUES (?)", (json.dumps(summary),))
+        if unmatched is not None:
+            # Keep one snapshot and publish it atomically with the corresponding run.
+            self.db.execute("DELETE FROM unmatched")
+            self.db.execute(
+                "INSERT INTO unmatched VALUES (?,?)", (run.lastrowid, json.dumps(unmatched))
+            )
         self.db.execute("DELETE FROM runs WHERE id <= (SELECT MAX(id)-100 FROM runs)")
+        self.db.execute("DELETE FROM unmatched WHERE run_id NOT IN (SELECT id FROM runs)")
         self.db.commit()
 
 

@@ -58,6 +58,8 @@ let received = 0,
 const now = () => Date.parse(data.generated) + performance.now() - received;
 const live = () => data.runs.filter((r) => r.mode === 'apply');
 const isHistory = () => location.hash === '#history';
+const isUnmatched = () => location.hash === '#unmatched';
+const unresolved = (snapshot) => snapshot.songs.filter((song) => song.source !== 'ignored').length;
 const success = (r) => r.status === 'applied' || r.status === 'unchanged';
 const header = (health, message) => {
   byId('health').className = 'pill ' + health;
@@ -141,17 +143,29 @@ function overview() {
   const facts = byId('facts');
   facts.replaceChildren();
   text('outcome', last ? day(last.started) + ' · ' + stamp(last.started) : '');
+  const details = data.unmatched && data.unmatched.started === last?.started;
   for (const [key, value] of [
     ['LRT entries', last?.rows ? number(last.rows) : '—'],
     ['Unique songs', last?.unique ? number(last.unique) : '—'],
-    ['Unmatched', last?.unique ? number(last.unique - last.matched) : '—'],
+    [
+      'Unmatched',
+      details
+        ? number(unresolved(data.unmatched))
+        : last?.unique && success(last)
+          ? number(last.unique - last.matched)
+          : '—',
+    ],
     ['Spotify calls', last ? number(last.calls) : '—'],
     ['Searches', last ? number(last.searches) : '—'],
     ['Processing', last ? duration(last.elapsed_ms) : '—'],
   ]) {
     const row = make(facts, 'div');
     make(row, 'dt', key);
-    make(row, 'dd', value);
+    if (key === 'Unmatched' && details) {
+      const link = make(make(row, 'dd'), 'a', value + ' ↗');
+      link.href = '#unmatched';
+      link.setAttribute('aria-label', 'View ' + value + ' unmatched songs');
+    } else make(row, 'dd', value);
   }
   draw();
 }
@@ -169,7 +183,7 @@ const metrics = {
   },
 };
 function draw() {
-  if (!data || isHistory()) return;
+  if (!data || isHistory() || isUnmatched()) return;
   const m = metrics[metric],
     runs = live();
   const last = runs[0];
@@ -326,6 +340,87 @@ function addDetails(row, run) {
   item('Recordings', number(run.distinct_tracks) + ' distinct · ' + number(run.dnb) + ' DnB');
   item('Processing', duration(run.elapsed_ms));
 }
+function summary(id, metrics) {
+  const row = byId(id);
+  row.replaceChildren();
+  for (const [label, value] of metrics) {
+    const item = make(row, 'div');
+    make(item, 'span', label);
+    make(item, 'strong', value);
+  }
+}
+const reasons = {
+  'no results': 'No results',
+  unverified: 'Unverified results',
+  'cached miss': 'Cached miss',
+  ignored: 'Skipped by rule',
+};
+const fold = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+function songList() {
+  const snapshot = data?.unmatched;
+  if (!snapshot) return;
+  const reason = byId('song-reason').value;
+  const terms = fold(byId('song-search').value).trim().split(/\s+/);
+  const songs = snapshot.songs.filter((song) => {
+    if (reason && song.source !== reason) return false;
+    const credit = fold(song.artist + ' ' + song.title);
+    return terms.every((part) => credit.includes(part));
+  });
+  songs.sort((a, b) => Date.parse(b.played) - Date.parse(a.played));
+  const total = snapshot.songs.length;
+  const prefix = songs.length === total ? '' : number(songs.length) + ' of ';
+  text('song-count', prefix + number(total) + (total === 1 ? ' song' : ' songs'));
+  byId('song-empty').hidden = !!songs.length;
+  text('song-empty', total ? 'No songs match these filters.' : 'All songs matched.');
+  const rows = byId('songs');
+  rows.replaceChildren();
+  for (const song of songs) {
+    const row = make(rows, 'tr');
+    make(row, 'td', song.title, 'song-title');
+    make(row, 'td', song.artist, 'song-artist');
+    const time = make(make(row, 'td'), 'time', stamp(song.played));
+    time.dateTime = song.played;
+    make(time, 'span', day(song.played));
+    const color =
+      song.source === 'ignored' ? 'waiting' : song.source === 'unverified' ? 'warning' : 'preview';
+    const badge = make(make(row, 'td'), 'span', reasons[song.source], 'pill ' + color);
+    if (song.source === 'cached miss') badge.title = 'An earlier search today found no verified match.';
+    const link = make(make(row, 'td'), 'a', 'Spotify ↗');
+    link.href = 'https://open.spotify.com/search/' + encodeURIComponent(song.artist + ' ' + song.title);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.setAttribute('aria-label', 'Search Spotify for ' + song.title + ' by ' + song.artist);
+  }
+}
+function unmatched() {
+  const snapshot = data.unmatched;
+  byId('song-summary').hidden = byId('song-table').hidden = !snapshot;
+  byId('song-tools').hidden = !snapshot?.songs.length;
+  if (!snapshot) {
+    text('song-date', 'Song details are unavailable for the latest successful sync.');
+    return;
+  }
+  text(
+    'song-date',
+    'Latest successful sync · ' + day(snapshot.started) + ' at ' + stamp(snapshot.started) + ' Vilnius time',
+  );
+  const missed = unresolved(snapshot);
+  summary('song-summary', [
+    ['Matched songs', counts(snapshot)],
+    ['Match rate', snapshot.unique ? metrics.rate.format(pct(snapshot)) : '—'],
+    ['Unmatched', number(missed)],
+    ['Skipped by rule', number(snapshot.songs.length - missed)],
+  ]);
+  const select = byId('song-reason');
+  const selected = select.value;
+  select.replaceChildren(new Option('All reasons', ''));
+  for (const [source, label] of Object.entries(reasons)) {
+    const count = snapshot.songs.filter((song) => song.source === source).length;
+    if (count || source === selected) select.add(new Option(label + ' (' + number(count) + ')', source));
+  }
+  select.value = selected;
+  songList();
+}
 function historyTable() {
   const full = isHistory();
   byId('health-summary').hidden = !full;
@@ -334,18 +429,12 @@ function historyTable() {
     const applied = recent.filter(success);
     const total = (key) =>
       applied.reduce((sum, r) => sum + Object.values(r.playlists).reduce((n, p) => n + p[key], 0), 0);
-    const row = byId('health-summary');
-    row.replaceChildren();
-    for (const [label, value] of [
+    summary('health-summary', [
       ['Live runs · 24h', recent.length],
       ['Successful', applied.length],
       ['Failed or blocked', recent.length - applied.length],
       ['Verified edits', '+' + total('add') + ' / −' + total('remove')],
-    ]) {
-      const item = make(row, 'div');
-      make(item, 'span', label);
-      make(item, 'strong', value);
-    }
+    ]);
   }
   let runs = full && filter === 'preview' ? data.runs.filter((r) => r.mode === 'preview') : live();
   if (full && filter === 'issues') runs = runs.filter((r) => !success(r));
@@ -409,14 +498,20 @@ function historyTable() {
 }
 function route() {
   const full = isHistory();
-  text('page-title', full ? 'Run history' : 'Sync overview');
+  const songs = isUnmatched();
+  text('page-title', songs ? 'Unmatched songs' : full ? 'Run history' : 'Sync overview');
   text('activity-title', full ? 'Saved runs' : 'Recent runs');
-  byId('overview').hidden = full;
+  byId('overview').hidden = full || songs;
+  byId('unmatched').hidden = !songs;
+  byId('activity').hidden = songs;
+  byId('health-summary').hidden = !full;
   byId('filters').hidden = !full;
   byId('all-runs').hidden = full;
-  byId('history-link').toggleAttribute('aria-current', full);
-  byId('overview-link').toggleAttribute('aria-current', !full);
-  byId((full ? 'history' : 'overview') + '-link').setAttribute('aria-current', 'page');
+  document.querySelector('nav [aria-current]')?.removeAttribute('aria-current');
+  byId(songs ? 'unmatched-link' : full ? 'history-link' : 'overview-link').setAttribute(
+    'aria-current',
+    'page',
+  );
   page = 0;
   expanded = null;
   if (data) render();
@@ -424,6 +519,7 @@ function route() {
 }
 function render() {
   exposure();
+  if (isUnmatched()) return unmatched();
   if (!isHistory()) overview();
   historyTable();
 }
@@ -439,7 +535,10 @@ async function refresh() {
     const update = await response.json();
     if (!Array.isArray(update.runs) || !update.generated) throw new Error();
     const changed =
-      !data || data.runs[0]?.started !== update.runs[0]?.started || data.runs.length !== update.runs.length;
+      !data ||
+      data.runs[0]?.started !== update.runs[0]?.started ||
+      data.runs.length !== update.runs.length ||
+      data.unmatched?.started !== update.unmatched?.started;
     data = update;
     received = performance.now();
     offline = false;
@@ -462,7 +561,10 @@ async function refresh() {
             '.'
         : 'Could not load the dashboard. Retrying in 30 seconds.',
     );
-    if (!data) text('empty', 'Run history unavailable');
+    if (!data) {
+      text('empty', 'Run history unavailable');
+      text('song-date', 'Song details unavailable');
+    }
     text('next-detail', 'Schedule unavailable');
     text('timer', 'Last refresh failed');
   } finally {
@@ -496,6 +598,8 @@ controls('filter', (value) => {
   if (data) historyTable();
 });
 byId('refresh').onclick = refresh;
+byId('song-search').oninput = songList;
+byId('song-reason').onchange = songList;
 byId('prev').onclick = () => {
   page--;
   expanded = null;
